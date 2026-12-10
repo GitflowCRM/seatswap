@@ -11,6 +11,7 @@ let package = Package(
     targets: [
         .target(name: "ClaudeAccountsCore"),
         .executableTarget(name: "ClaudeAccounts", dependencies: ["ClaudeAccountsCore"]),
+        .executableTarget(name: "claude-copy-launcher", dependencies: ["ClaudeAccountsCore"], path: "Sources/ClaudeCopyLauncher"),
         .testTarget(name: "ClaudeAccountsCoreTests", dependencies: ["ClaudeAccountsCore"]),
     ]
 )

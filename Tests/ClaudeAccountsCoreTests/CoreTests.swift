@@ -1,4 +1,5 @@
 import XCTest
+import AppKit
 @testable import ClaudeAccountsCore
 
 final class CoreTests: XCTestCase {
@@ -9,87 +10,87 @@ final class CoreTests: XCTestCase {
 
     func testFolderResolvedFromConfig() throws {
         let s = fx.service()
-        try fx.add(.one, title: "A", activity: 1)
-        let f = try s.summary(for: .one)
+        try fx.add(fx.one, title: "A", activity: 1)
+        let f = try s.summary(for: fx.one)
         XCTAssertEqual(f.id, "acc1/org1")
         XCTAssertEqual(f.sessionCount, 1)
-        XCTAssertEqual(try s.listRootSessions(account: .one, query: "", page: 1, perPage: 10).total, 1)
+        XCTAssertEqual(try s.listRootSessions(account: fx.one, query: "", page: 1, perPage: 10).total, 1)
     }
 
     func testNotSignedInCases() throws {
         let s = fx.service()
         let expected = "Account 1 is not signed in. Open it and sign in to Claude."
         // missing key
-        try fx.writeConfig(.one, account: "acc1", org: nil)
-        XCTAssertThrowsError(try s.refresh(account: .one)) {
-            XCTAssertEqual($0 as? CopyError, .notSignedIn(.one)); XCTAssertEqual($0.localizedDescription, expected)
+        try fx.writeConfig(fx.one, account: "acc1", org: nil)
+        XCTAssertThrowsError(try s.refresh(account: fx.one)) {
+            XCTAssertEqual($0 as? CopyError, .notSignedIn(fx.one)); XCTAssertEqual($0.localizedDescription, expected)
         }
         // folder does not exist
-        try fx.writeConfig(.one, account: "acc1", org: "nope")
-        XCTAssertThrowsError(try s.refresh(account: .one)) { XCTAssertEqual($0 as? CopyError, .notSignedIn(.one)) }
+        try fx.writeConfig(fx.one, account: "acc1", org: "nope")
+        XCTAssertThrowsError(try s.refresh(account: fx.one)) { XCTAssertEqual($0 as? CopyError, .notSignedIn(fx.one)) }
         // missing file
-        try fx.fm.removeItem(at: fx.locations.dataDir(for: .one).appendingPathComponent("config.json"))
-        XCTAssertThrowsError(try s.listRootSessions(account: .one, query: "", page: 1, perPage: 10)) {
-            XCTAssertEqual($0 as? CopyError, .notSignedIn(.one))
+        try fx.fm.removeItem(at: fx.one.dataDirURL.appendingPathComponent("config.json"))
+        XCTAssertThrowsError(try s.listRootSessions(account: fx.one, query: "", page: 1, perPage: 10)) {
+            XCTAssertEqual($0 as? CopyError, .notSignedIn(fx.one))
         }
         // a copy refuses on an unresolved source or target
-        let a = try fx.add(.two, title: "A", activity: 1)
-        XCTAssertThrowsError(try s.planCopy(rootId: a.local, from: .two, to: .one)) {
-            XCTAssertEqual($0 as? CopyError, .notSignedIn(.one))
+        let a = try fx.add(fx.two, title: "A", activity: 1)
+        XCTAssertThrowsError(try s.planCopy(rootId: a.local, from: fx.two, to: fx.one)) {
+            XCTAssertEqual($0 as? CopyError, .notSignedIn(fx.one))
         }
-        XCTAssertThrowsError(try s.planCopy(rootId: a.local, from: .one, to: .two)) {
-            XCTAssertEqual($0 as? CopyError, .notSignedIn(.one))
+        XCTAssertThrowsError(try s.planCopy(rootId: a.local, from: fx.one, to: fx.two)) {
+            XCTAssertEqual($0 as? CopyError, .notSignedIn(fx.one))
         }
     }
 
     func testConfigChangePickedUpOnRefresh() throws {
         let s = fx.service()
-        try fx.add(.one, title: "In first", activity: 1)
-        XCTAssertEqual(try s.summary(for: .one).id, "acc1/org1")
-        let other = fx.locations.sessionsRoot(for: .one).appendingPathComponent("acc2/org2", isDirectory: true)
+        try fx.add(fx.one, title: "In first", activity: 1)
+        XCTAssertEqual(try s.summary(for: fx.one).id, "acc1/org1")
+        let other = fx.locations.sessionsRoot(for: fx.one).appendingPathComponent("acc2/org2", isDirectory: true)
         try fx.fm.createDirectory(at: other, withIntermediateDirectories: true)
         try Data(try JSONSerialization.data(withJSONObject: ["sessionId": "local_z", "title": "Second", "cwd": "/z", "lastActivityAt": 5]))
             .write(to: other.appendingPathComponent("local_z.json"))
-        try fx.writeConfig(.one, account: "acc2", org: "org2")
-        XCTAssertEqual(try s.summary(for: .one).id, "acc1/org1")  // cached until refresh
-        XCTAssertEqual(try s.refresh(account: .one).id, "acc2/org2")
-        XCTAssertEqual(try s.listRootSessions(account: .one, query: "", page: 1, perPage: 10).items.map(\.title), ["Second"])
+        try fx.writeConfig(fx.one, account: "acc2", org: "org2")
+        XCTAssertEqual(try s.summary(for: fx.one).id, "acc1/org1")  // cached until refresh
+        XCTAssertEqual(try s.refresh(account: fx.one).id, "acc2/org2")
+        XCTAssertEqual(try s.listRootSessions(account: fx.one, query: "", page: 1, perPage: 10).items.map(\.title), ["Second"])
     }
 
     func testListingPagingSearchRootsOnly() throws {
         let s = fx.service();
         var parentId = ""
         for i in 1...25 {
-            let r = try fx.add(.one, title: "Session \(i)", cwd: i % 2 == 0 ? "/a/Alpha" : "/a/beta", activity: Double(i * 1000))
+            let r = try fx.add(fx.one, title: "Session \(i)", cwd: i % 2 == 0 ? "/a/Alpha" : "/a/beta", activity: Double(i * 1000))
             if i == 25 { parentId = r.local }
         }
-        try fx.add(.one, title: "Child", parent: parentId, activity: 99_000)
-        try fx.add(.one, title: "Orphan child", parent: "local_missing", activity: 500)
+        try fx.add(fx.one, title: "Child", parent: parentId, activity: 99_000)
+        try fx.add(fx.one, title: "Orphan child", parent: "local_missing", activity: 500)
 
-        let p1 = try s.listRootSessions(account: .one, query: "", page: 1, perPage: 10)
+        let p1 = try s.listRootSessions(account: fx.one, query: "", page: 1, perPage: 10)
         XCTAssertEqual(p1.total, 26)  // 25 + orphan, child excluded
         XCTAssertEqual(p1.items.count, 10)
         XCTAssertEqual(p1.items.first?.title, "Session 25")
         XCTAssertEqual(p1.items.first?.subSessionCount, 1)
-        let p3 = try s.listRootSessions(account: .one, query: "", page: 3, perPage: 10)
+        let p3 = try s.listRootSessions(account: fx.one, query: "", page: 3, perPage: 10)
         XCTAssertEqual(p3.items.count, 6)
-        let q = try s.listRootSessions(account: .one, query: "alpha", page: 1, perPage: 50)
+        let q = try s.listRootSessions(account: fx.one, query: "alpha", page: 1, perPage: 50)
         XCTAssertEqual(q.total, 12)
-        let q2 = try s.listRootSessions(account: .one, query: "SESSION 7", page: 1, perPage: 50)
+        let q2 = try s.listRootSessions(account: fx.one, query: "SESSION 7", page: 1, perPage: 50)
         XCTAssertEqual(q2.items.map(\.title), ["Session 7"])
-        XCTAssertEqual(try s.subSessions(of: parentId, account: .one).map(\.item.title), ["Child"])
+        XCTAssertEqual(try s.subSessions(of: parentId, account: fx.one).map(\.item.title), ["Child"])
     }
 
     func testCopyParentChildrenGrandchild() throws {
         let s = fx.service();
-        let p = try fx.add(.one, title: "Parent", activity: 1000, folder: true)
-        let c1 = try fx.add(.one, title: "Child 1", parent: p.local, activity: 2000)
-        let c2 = try fx.add(.one, title: "Child 2", parent: p.local, activity: 3000, folder: true)
-        let g = try fx.add(.one, title: "Grand", parent: c1.local, activity: 4000)
-        let other = try fx.add(.one, title: "Other", activity: 5000)
+        let p = try fx.add(fx.one, title: "Parent", activity: 1000, folder: true)
+        let c1 = try fx.add(fx.one, title: "Child 1", parent: p.local, activity: 2000)
+        let c2 = try fx.add(fx.one, title: "Child 2", parent: p.local, activity: 3000, folder: true)
+        let g = try fx.add(fx.one, title: "Grand", parent: c1.local, activity: 4000)
+        let other = try fx.add(fx.one, title: "Other", activity: 5000)
         let before = try fx.snapshot()
 
-        let plan = try s.planCopy(rootId: p.local, from: .one, to: .two)
+        let plan = try s.planCopy(rootId: p.local, from: fx.one, to: fx.two)
         XCTAssertEqual(plan.subSessionCount, 3)
         let moved = try s.copy(plan)
         XCTAssertEqual(moved.count, 4)
@@ -102,7 +103,7 @@ final class CoreTests: XCTestCase {
         XCTAssertNil(byOld[other.local])
 
         // New records
-        let rec = try fx.readRecord(.two, byOld[g.local]!.newId)
+        let rec = try fx.readRecord(fx.two, byOld[g.local]!.newId)
         XCTAssertEqual(rec["sessionId"] as? String, byOld[g.local]!.newId)
         XCTAssertEqual((rec["spawnedFrom"] as? [String: Any])?["sessionId"] as? String, byOld[c1.local]!.newId)
         XCTAssertEqual((rec["spawnedFrom"] as? [String: Any])?["kind"] as? String, "task")
@@ -118,7 +119,7 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(t.contains(byOld[g.local]!.newId))
 
         // Folder copy: text replaced, binary identical
-        let c2rec = try fx.readRecord(.two, byOld[c2.local]!.newId)
+        let c2rec = try fx.readRecord(fx.two, byOld[c2.local]!.newId)
         let c2cli = c2rec["cliSessionId"] as! String
         let note = try String(contentsOf: proj.appendingPathComponent("\(c2cli)/sub/notes.txt"), encoding: .utf8)
         XCTAssertEqual(note, "note \(c2cli)")
@@ -130,16 +131,16 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(after.count, before.count + 4 + 4 + 2 + 2)  // 4 records, 4 transcripts, 2 folders x 2 files
 
         // Target lists it as one root with 3 sub sessions
-        let page = try s.listRootSessions(account: .two, query: "", page: 1, perPage: 10)
+        let page = try s.listRootSessions(account: fx.two, query: "", page: 1, perPage: 10)
         XCTAssertEqual(page.total, 1)
         XCTAssertEqual(page.items[0].subSessionCount, 3)
     }
 
     func testUnknownFieldsSurvive() throws {
         let s = fx.service();
-        let a = try fx.add(.one, title: "X", activity: 1, extra: ["futureField": ["a": [1, "two", ["three": 3.5]], "ok": false], "forkedFromSessionId": "nothing"])
-        let moved = try s.copy(try s.planCopy(rootId: a.local, from: .one, to: .two))
-        let rec = try fx.readRecord(.two, moved[0].newId)
+        let a = try fx.add(fx.one, title: "X", activity: 1, extra: ["futureField": ["a": [1, "two", ["three": 3.5]], "ok": false], "forkedFromSessionId": "nothing"])
+        let moved = try s.copy(try s.planCopy(rootId: a.local, from: fx.one, to: fx.two))
+        let rec = try fx.readRecord(fx.two, moved[0].newId)
         let ff = rec["futureField"] as! [String: Any]
         XCTAssertEqual(ff["ok"] as? Bool, false)
         XCTAssertEqual((ff["a"] as! [Any]).count, 3)
@@ -150,11 +151,11 @@ final class CoreTests: XCTestCase {
 
     func testRunningSessionRefused() throws {
         let s = fx.service();
-        let p = try fx.add(.one, title: "Parent", activity: 1)
-        let c = try fx.add(.one, title: "Busy child", parent: p.local, activity: 2, transcriptAge: 10)
+        let p = try fx.add(fx.one, title: "Parent", activity: 1)
+        let c = try fx.add(fx.one, title: "Busy child", parent: p.local, activity: 2, transcriptAge: 10)
         _ = c
         let before = try fx.snapshot()
-        XCTAssertThrowsError(try s.planCopy(rootId: p.local, from: .one, to: .two)) {
+        XCTAssertThrowsError(try s.planCopy(rootId: p.local, from: fx.one, to: fx.two)) {
             XCTAssertEqual($0 as? CopyError, .stillRunning(title: "Busy child"))
             XCTAssertEqual($0.localizedDescription, "'Busy child' is still running. Stop it first.")
         }
@@ -163,9 +164,9 @@ final class CoreTests: XCTestCase {
 
     func testExistingTargetRefused() throws {
         let s = fx.service();
-        let a = try fx.add(.one, title: "A", activity: 1)
-        let plan = try s.planCopy(rootId: a.local, from: .one, to: .two)
-        let clash = fx.folderURL(.two).appendingPathComponent("\(plan.sessions[0].newId).json")
+        let a = try fx.add(fx.one, title: "A", activity: 1)
+        let plan = try s.planCopy(rootId: a.local, from: fx.one, to: fx.two)
+        let clash = fx.folderURL(fx.two).appendingPathComponent("\(plan.sessions[0].newId).json")
         try Data("{}".utf8).write(to: clash)
         let before = try fx.snapshot()
         XCTAssertThrowsError(try s.copy(plan)) {
@@ -176,51 +177,175 @@ final class CoreTests: XCTestCase {
 
     func testSameAccountAndMissingTranscript() throws {
         let s = fx.service();
-        let a = try fx.add(.one, title: "A", activity: 1)
-        XCTAssertThrowsError(try s.planCopy(rootId: a.local, from: .one, to: .one)) {
+        let a = try fx.add(fx.one, title: "A", activity: 1)
+        XCTAssertThrowsError(try s.planCopy(rootId: a.local, from: fx.one, to: fx.one)) {
             XCTAssertEqual($0 as? CopyError, .sameAccount)
         }
         try fx.fm.removeItem(at: fx.locations.projectsRoot.appendingPathComponent("-Users-x-proj/\(a.cli).jsonl"))
-        XCTAssertThrowsError(try s.planCopy(rootId: a.local, from: .one, to: .two)) {
+        XCTAssertThrowsError(try s.planCopy(rootId: a.local, from: fx.one, to: fx.two)) {
             XCTAssertEqual($0 as? CopyError, .transcriptMissing(title: "A"))
         }
     }
 
     func testClassifyProcesses() {
-        let alt = URL(fileURLWithPath: "/Users/x/Library/Application Support/Claude-alt")
         let exe = ClaudeProcesses.mainExecutable
-        XCTAssertEqual(ClaudeProcesses.classify(executable: exe, arguments: [exe], altDataDir: alt), .one)
-        XCTAssertEqual(ClaudeProcesses.classify(executable: exe, arguments: [exe, "--user-data-dir=/Users/x/Library/Application Support/Claude-alt"], altDataDir: alt), .two)
-        XCTAssertNil(ClaudeProcesses.classify(executable: exe, arguments: [exe, "--type=renderer"], altDataDir: alt))
-        XCTAssertNil(ClaudeProcesses.classify(executable: "/bin/ls", arguments: ["ls"], altDataDir: alt))
+        let b = Account(id: "claude", name: "Claude", dataDir: "/Users/x/Library/Application Support/Claude")
+        let c = Account(id: "work", name: "Work", dataDir: "/Users/x/Library/Application Support/Claude-work")
+        let all = [b, c]
+        XCTAssertEqual(ClaudeProcesses.classify(executable: exe, arguments: [exe], accounts: all), "claude")
+        XCTAssertEqual(ClaudeProcesses.classify(executable: exe, arguments: [exe, "--user-data-dir=/Users/x/Library/Application Support/Claude-work"], accounts: all), "work")
+        XCTAssertNil(ClaudeProcesses.classify(executable: exe, arguments: [exe, "--user-data-dir=/elsewhere"], accounts: all))
+        XCTAssertNil(ClaudeProcesses.classify(executable: exe, arguments: [exe, "--type=renderer"], accounts: all))
+        XCTAssertNil(ClaudeProcesses.classify(executable: "/bin/ls", arguments: ["ls"], accounts: all))
+    }
+
+    // MARK: Accounts list and Claude copies
+
+    func testFirstStartImportsAlt() throws {
+        let store = fx.store()
+        let app = fx.apps.appendingPathComponent("Claude Account 2.app")
+        try fx.fm.createDirectory(at: app, withIntermediateDirectories: true)
+        try fx.fm.createDirectory(at: fx.locations.altDataDir, withIntermediateDirectories: true)
+        let list = try store.load()
+        XCTAssertEqual(list.map(\.name), ["Claude", "Claude Account 2"])
+        XCTAssertEqual(list[0].dataDir, fx.locations.builtInDataDir.path)
+        XCTAssertNil(list[0].launcherPath)
+        XCTAssertEqual(list[1].dataDir, fx.locations.altDataDir.path)
+        XCTAssertEqual(list[1].launcherPath, app.path)
+        XCTAssertEqual(try store.load(), list)  // loads the saved file
+        // The file is JSON with null for missing paths.
+        let text = try String(contentsOf: fx.locations.accountsFile, encoding: .utf8)
+        XCTAssertTrue(text.contains("\"iconPath\" : null"))
+    }
+
+    func testUnreadableFileIsAnErrorNotAReset() throws {
+        let store = fx.store()
+        _ = try store.load()
+        try Data("not json".utf8).write(to: fx.locations.accountsFile)
+        XCTAssertThrowsError(try store.load()) {
+            XCTAssertEqual($0 as? CopyError, .accountsFileUnreadable(fx.locations.accountsFile.path))
+        }
+        XCTAssertEqual(try String(contentsOf: fx.locations.accountsFile, encoding: .utf8), "not json")
+        try fx.fm.removeItem(at: fx.locations.accountsFile)
+        XCTAssertThrowsError(try store.load())
+    }
+
+    func testCreateWritesLauncherBundle() throws {
+        let store = fx.store()
+        let dir = store.defaultDataDir(for: "Work Team")
+        XCTAssertEqual(dir.lastPathComponent, "Claude-work-team")
+        let a = try store.create(name: "Work Team", icon: nil, dataDir: dir)
+        XCTAssertTrue(fx.fm.fileExists(atPath: dir.path))
+        let app = fx.apps.appendingPathComponent("Work Team.app")
+        XCTAssertEqual(a.launcherPath, app.path)
+        let data = try Data(contentsOf: app.appendingPathComponent("Contents/Info.plist"))
+        let p = try PropertyListSerialization.propertyList(from: data, format: nil) as! [String: Any]
+        XCTAssertEqual(p["CFBundleName"] as? String, "Work Team")
+        XCTAssertEqual(p["CFBundleDisplayName"] as? String, "Work Team")
+        XCTAssertEqual(p["CFBundleIdentifier"] as? String, "local.claude-copy.work-team")
+        XCTAssertEqual(p["CFBundleExecutable"] as? String, "launcher")
+        XCTAssertEqual(p["CFBundleIconFile"] as? String, "icon")
+        XCTAssertEqual(p["LSMinimumSystemVersion"] as? String, "14.0")
+        XCTAssertEqual(p["ClaudeCopyDataDir"] as? String, dir.path)
+        XCTAssertTrue(fx.fm.isExecutableFile(atPath: app.appendingPathComponent("Contents/MacOS/launcher").path))
+        XCTAssertEqual(try Data(contentsOf: app.appendingPathComponent("Contents/Resources/icon.icns")), Data("ICNS".utf8))
+        XCTAssertTrue(fx.fm.fileExists(atPath: app.appendingPathComponent("Contents/_CodeSignature").path))
+        XCTAssertEqual(try store.load().map(\.name), ["Claude", "Claude Account 2", "Work Team"])  // Claude-alt imported on first start
+    }
+
+    func testNameAndFolderRefusals() throws {
+        let store = fx.store()
+        let dir = fx.locations.appSupport.appendingPathComponent("Claude-a")
+        _ = try store.create(name: "Alpha", icon: nil, dataDir: dir)
+        let other = fx.locations.appSupport.appendingPathComponent("Claude-b")
+        XCTAssertThrowsError(try store.create(name: "alpha", icon: nil, dataDir: other)) {
+            XCTAssertEqual($0 as? CopyError, .nameTaken("alpha"))
+        }
+        XCTAssertThrowsError(try store.create(name: "Claude", icon: nil, dataDir: other)) {
+            XCTAssertEqual($0 as? CopyError, .nameTaken("Claude"))
+        }
+        XCTAssertThrowsError(try store.create(name: "Beta", icon: nil, dataDir: dir)) {
+            XCTAssertEqual($0 as? CopyError, .folderClash(dir.path))
+        }
+        XCTAssertThrowsError(try store.create(name: "Beta", icon: nil, dataDir: fx.locations.builtInDataDir)) {
+            XCTAssertEqual($0 as? CopyError, .folderClash(fx.locations.builtInDataDir.path))
+        }
+        XCTAssertThrowsError(try store.create(name: "  ", icon: nil, dataDir: other)) { XCTAssertEqual($0 as? CopyError, .invalidName) }
+        XCTAssertThrowsError(try store.create(name: "a/b", icon: nil, dataDir: other)) { XCTAssertEqual($0 as? CopyError, .invalidName) }
+        // An existing app of that name blocks creation, and nothing is left behind.
+        try fx.fm.createDirectory(at: fx.apps.appendingPathComponent("Gamma.app"), withIntermediateDirectories: true)
+        XCTAssertThrowsError(try store.create(name: "Gamma", icon: nil, dataDir: other)) {
+            XCTAssertEqual($0 as? CopyError, .appExists(fx.apps.appendingPathComponent("Gamma.app").path))
+        }
+        XCTAssertFalse(fx.fm.fileExists(atPath: other.path))
+        XCTAssertEqual(try store.load().count, 3)
+    }
+
+    func testRenameAndRemoveNeverTouchDataFolder() throws {
+        let store = fx.store()
+        let dir = fx.locations.appSupport.appendingPathComponent("Claude-w")
+        let a = try store.create(name: "Work", icon: nil, dataDir: dir)
+        try Data("keep".utf8).write(to: dir.appendingPathComponent("marker.txt"))
+
+        let r = try store.rename(a, to: "Office")
+        XCTAssertEqual(r.name, "Office")
+        XCTAssertEqual(r.id, "work")
+        XCTAssertEqual(r.dataDir, dir.path)
+        XCTAssertFalse(fx.fm.fileExists(atPath: fx.apps.appendingPathComponent("Work.app").path))
+        let app = fx.apps.appendingPathComponent("Office.app")
+        let p = try PropertyListSerialization.propertyList(from: Data(contentsOf: app.appendingPathComponent("Contents/Info.plist")), format: nil) as! [String: Any]
+        XCTAssertEqual(p["CFBundleDisplayName"] as? String, "Office")
+        XCTAssertEqual(p["ClaudeCopyDataDir"] as? String, dir.path)
+        XCTAssertTrue(fx.fm.fileExists(atPath: dir.appendingPathComponent("marker.txt").path))
+        XCTAssertThrowsError(try store.rename(try store.load()[0], to: "X"))
+
+        XCTAssertThrowsError(try store.remove(r, isRunning: true)) { XCTAssertEqual($0 as? CopyError, .copyIsRunning("Office")) }
+        XCTAssertTrue(fx.fm.fileExists(atPath: app.path))
+        try store.remove(r, isRunning: false)
+        XCTAssertFalse(fx.fm.fileExists(atPath: app.path))
+        XCTAssertEqual(try String(contentsOf: dir.appendingPathComponent("marker.txt"), encoding: .utf8), "keep")
+        XCTAssertEqual(try store.load().map(\.name), ["Claude", "Claude Account 2"])
+    }
+
+    func testIconFromPNGAndChangeIcon() throws {
+        let png = fx.root.appendingPathComponent("pic.png")
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 64, pixelsHigh: 64, bitsPerSample: 8, samplesPerPixel: 4,
+                                   hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        try rep.representation(using: .png, properties: [:])!.write(to: png)
+        let store = fx.store()
+        let a = try store.create(name: "Pic", icon: png, dataDir: fx.locations.appSupport.appendingPathComponent("Claude-pic"))
+        let icns = URL(fileURLWithPath: a.iconPath!)
+        XCTAssertEqual(try Data(contentsOf: icns).prefix(4), Data("icns".utf8))
+        let b = try store.changeIcon(a, to: png)
+        XCTAssertEqual(b.iconPath, a.iconPath)
     }
 
     func testCachedIndexAnswersWithoutDisk() throws {
         let s = fx.service();
-        for i in 1...30 { try fx.add(.one, title: i % 2 == 0 ? "Even \(i)" : "Odd \(i)", activity: Double(i)) }
-        XCTAssertEqual(try s.listRootSessions(account: .one, query: "", page: 1, perPage: 10).total, 30)
+        for i in 1...30 { try fx.add(fx.one, title: i % 2 == 0 ? "Even \(i)" : "Odd \(i)", activity: Double(i)) }
+        XCTAssertEqual(try s.listRootSessions(account: fx.one, query: "", page: 1, perPage: 10).total, 30)
         // Remove every record from disk; the cache still answers.
-        for f in try fx.fm.contentsOfDirectory(at: fx.folderURL(.one), includingPropertiesForKeys: nil) {
+        for f in try fx.fm.contentsOfDirectory(at: fx.folderURL(fx.one), includingPropertiesForKeys: nil) {
             try fx.fm.removeItem(at: f)
         }
-        let all = try s.listRootSessions(account: .one, query: "", page: 2, perPage: 10)
+        let all = try s.listRootSessions(account: fx.one, query: "", page: 2, perPage: 10)
         XCTAssertEqual(all.total, 30)
         XCTAssertEqual(all.items.count, 10)
-        XCTAssertEqual(try s.listRootSessions(account: .one, query: "even", page: 1, perPage: 50).total, 15)
+        XCTAssertEqual(try s.listRootSessions(account: fx.one, query: "even", page: 1, perPage: 50).total, 15)
         // Refresh sees the empty folder, then a new record.
-        try s.refresh(account: .one)
-        XCTAssertEqual(try s.listRootSessions(account: .one, query: "", page: 1, perPage: 10).total, 0)
-        try fx.add(.one, title: "Fresh", activity: 99)
-        XCTAssertEqual(try s.listRootSessions(account: .one, query: "", page: 1, perPage: 10).total, 0)
-        try s.refresh(account: .one)
-        XCTAssertEqual(try s.listRootSessions(account: .one, query: "", page: 1, perPage: 10).items.map(\.title), ["Fresh"])
+        try s.refresh(account: fx.one)
+        XCTAssertEqual(try s.listRootSessions(account: fx.one, query: "", page: 1, perPage: 10).total, 0)
+        try fx.add(fx.one, title: "Fresh", activity: 99)
+        XCTAssertEqual(try s.listRootSessions(account: fx.one, query: "", page: 1, perPage: 10).total, 0)
+        try s.refresh(account: fx.one)
+        XCTAssertEqual(try s.listRootSessions(account: fx.one, query: "", page: 1, perPage: 10).items.map(\.title), ["Fresh"])
     }
 
     func testCopyRefreshesTargetCache() throws {
         let s = fx.service();
-        let a = try fx.add(.one, title: "A", activity: 1)
-        XCTAssertEqual(try s.listRootSessions(account: .two, query: "", page: 1, perPage: 10).total, 0)
-        _ = try s.copy(try s.planCopy(rootId: a.local, from: .one, to: .two))
-        XCTAssertEqual(try s.listRootSessions(account: .two, query: "", page: 1, perPage: 10).total, 1)
+        let a = try fx.add(fx.one, title: "A", activity: 1)
+        XCTAssertEqual(try s.listRootSessions(account: fx.two, query: "", page: 1, perPage: 10).total, 0)
+        _ = try s.copy(try s.planCopy(rootId: a.local, from: fx.one, to: fx.two))
+        XCTAssertEqual(try s.listRootSessions(account: fx.two, query: "", page: 1, perPage: 10).total, 1)
     }
 }

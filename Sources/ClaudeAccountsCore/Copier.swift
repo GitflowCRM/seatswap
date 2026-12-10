@@ -17,8 +17,8 @@ public struct PlannedSession: Sendable {
 
 public struct CopyPlan: Sendable {
     public let rootId: String
-    public let from: AccountSlot
-    public let to: AccountSlot
+    public let from: Account
+    public let to: Account
     public let rootTitle: String
     public let sessions: [PlannedSession]
     let targetFolder: URL
@@ -61,7 +61,7 @@ extension SessionService {
         }
     }
 
-    public func planCopy(rootId: String, from: AccountSlot, to: AccountSlot) throws -> CopyPlan {
+    public func planCopy(rootId: String, from: Account, to: Account) throws -> CopyPlan {
         guard from != to else { throw CopyError.sameAccount }
         let (_, idx) = try index(for: from)
         let target = try index(for: to).0

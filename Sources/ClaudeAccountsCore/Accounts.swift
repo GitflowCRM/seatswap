@@ -1,44 +1,68 @@
 import Foundation
 
-/// The two fixed accounts the app manages.
-public enum AccountSlot: Int, CaseIterable, Identifiable, Hashable, Sendable {
-    case one = 1
-    case two = 2
+/// One Claude desktop copy: the built-in one, or a named copy with its own data folder.
+public struct Account: Identifiable, Hashable, Codable, Sendable {
+    public static let builtInId = "claude"
 
-    public var id: Int { rawValue }
-    public var name: String { "Account \(rawValue)" }
-    public var other: AccountSlot { self == .one ? .two : .one }
+    public var id: String
+    public var name: String
+    public var dataDir: String
+    public var launcherPath: String?
+    public var iconPath: String?
+
+    public init(id: String, name: String, dataDir: String, launcherPath: String? = nil, iconPath: String? = nil) {
+        self.id = id; self.name = name; self.dataDir = dataDir
+        self.launcherPath = launcherPath; self.iconPath = iconPath
+    }
+
+    public var isBuiltIn: Bool { id == Account.builtInId }
+    public var dataDirURL: URL { URL(fileURLWithPath: dataDir, isDirectory: true) }
+    public var launcherURL: URL? { launcherPath.map { URL(fileURLWithPath: $0, isDirectory: true) } }
+
+    enum CodingKeys: String, CodingKey { case id, name, dataDir, launcherPath, iconPath }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(dataDir, forKey: .dataDir)
+        try c.encode(launcherPath, forKey: .launcherPath)
+        try c.encode(iconPath, forKey: .iconPath)
+    }
 }
 
 /// Where Claude keeps its data, and where the shared transcripts live.
 /// Injected so tests never touch the real folders.
 public struct Locations: Sendable {
-    public let claudeSupport: URL
-    public let altSupport: URL
+    public let appSupport: URL
     public let projectsRoot: URL
+    public let applicationsDir: URL
+    public let claudeApp: URL
 
-    public init(claudeSupport: URL, altSupport: URL, projectsRoot: URL) {
-        self.claudeSupport = claudeSupport
-        self.altSupport = altSupport
+    public init(appSupport: URL, projectsRoot: URL, applicationsDir: URL, claudeApp: URL) {
+        self.appSupport = appSupport
         self.projectsRoot = projectsRoot
+        self.applicationsDir = applicationsDir
+        self.claudeApp = claudeApp
     }
 
     public static func live() -> Locations {
         let home = FileManager.default.homeDirectoryForCurrentUser
-        let support = home.appendingPathComponent("Library/Application Support", isDirectory: true)
         return Locations(
-            claudeSupport: support.appendingPathComponent("Claude", isDirectory: true),
-            altSupport: support.appendingPathComponent("Claude-alt", isDirectory: true),
-            projectsRoot: home.appendingPathComponent(".claude/projects", isDirectory: true)
-        )
+            appSupport: home.appendingPathComponent("Library/Application Support", isDirectory: true),
+            projectsRoot: home.appendingPathComponent(".claude/projects", isDirectory: true),
+            applicationsDir: URL(fileURLWithPath: "/Applications", isDirectory: true),
+            claudeApp: URL(fileURLWithPath: "/Applications/Claude.app", isDirectory: true))
     }
 
-    public func dataDir(for slot: AccountSlot) -> URL {
-        slot == .one ? claudeSupport : altSupport
-    }
+    public var builtInDataDir: URL { appSupport.appendingPathComponent("Claude", isDirectory: true) }
+    public var altDataDir: URL { appSupport.appendingPathComponent("Claude-alt", isDirectory: true) }
+    public var accountsFolder: URL { appSupport.appendingPathComponent("Claude Accounts", isDirectory: true) }
+    public var accountsFile: URL { accountsFolder.appendingPathComponent("accounts.json") }
+    public var claudeIcon: URL { claudeApp.appendingPathComponent("Contents/Resources/electron.icns") }
 
-    public func sessionsRoot(for slot: AccountSlot) -> URL {
-        dataDir(for: slot).appendingPathComponent("claude-code-sessions", isDirectory: true)
+    public func sessionsRoot(for account: Account) -> URL {
+        account.dataDirURL.appendingPathComponent("claude-code-sessions", isDirectory: true)
     }
 }
 
@@ -54,8 +78,19 @@ public struct SessionFolder: Identifiable, Hashable, Sendable {
 }
 
 public enum CopyError: LocalizedError, Equatable {
-    case notSignedIn(AccountSlot)
+    case notSignedIn(Account)
     case sameAccount
+    case accountsFileUnreadable(String)
+    case invalidName
+    case nameTaken(String)
+    case folderClash(String)
+    case appExists(String)
+    case copyIsRunning(String)
+    case noApp(String)
+    case helperMissing
+    case claudeIconMissing
+    case iconFailed(String)
+    case signingFailed(String)
     case sessionNotFound(String)
     case transcriptMissing(title: String)
     case transcriptAmbiguous(title: String)
@@ -68,6 +103,28 @@ public enum CopyError: LocalizedError, Equatable {
         switch self {
         case .notSignedIn(let slot):
             return "\(slot.name) is not signed in. Open it and sign in to Claude."
+        case .accountsFileUnreadable(let path):
+            return "The accounts list could not be read: \(path)"
+        case .invalidName:
+            return "Enter a name without slashes or colons."
+        case .nameTaken(let name):
+            return "A copy named '\(name)' already exists."
+        case .folderClash(let path):
+            return "The data folder \(path) is already used by another account."
+        case .appExists(let path):
+            return "\(path) already exists."
+        case .copyIsRunning(let name):
+            return "\(name) is running. Close it first."
+        case .noApp(let name):
+            return "\(name) has no app to change."
+        case .helperMissing:
+            return "The launcher helper is missing from the Claude Accounts app."
+        case .claudeIconMissing:
+            return "Claude's icon was not found. Choose an icon image."
+        case .iconFailed(let why):
+            return "The icon could not be made: \(why)"
+        case .signingFailed(let why):
+            return "The app could not be signed: \(why)"
         case .sameAccount:
             return "Choose two different accounts."
         case .sessionNotFound(let id):
@@ -95,7 +152,7 @@ public final class SessionService: @unchecked Sendable {
     let fm = FileManager.default
     struct CachedIndex { let summary: SessionFolder; let index: SessionIndex }
     let cacheLock = NSLock()
-    var cache: [AccountSlot: CachedIndex] = [:]
+    var cache: [String: CachedIndex] = [:]
 
     public init(locations: Locations = .live(), now: @escaping () -> Date = { Date() }) {
         self.locations = locations
@@ -104,8 +161,8 @@ public final class SessionService: @unchecked Sendable {
 
     /// The session folder of the account's current sign-in, from `<data dir>/config.json`.
     /// Only `lastKnownAccountUuid` and `lastActiveOrgUuid` are read; the file also holds tokens.
-    func resolveFolder(for slot: AccountSlot) throws -> URL {
-        let config = locations.dataDir(for: slot).appendingPathComponent("config.json")
+    func resolveFolder(for slot: Account) throws -> URL {
+        let config = slot.dataDirURL.appendingPathComponent("config.json")
         guard let data = try? Data(contentsOf: config),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let account = obj["lastKnownAccountUuid"] as? String, !account.isEmpty,

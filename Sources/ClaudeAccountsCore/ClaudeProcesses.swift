@@ -6,27 +6,29 @@ public enum ClaudeProcesses {
     public static let mainExecutable = "/Applications/Claude.app/Contents/MacOS/Claude"
 
     /// Which account a process belongs to, or nil for helpers and unrelated programs.
-    public static func classify(executable: String, arguments: [String], altDataDir: URL) -> AccountSlot? {
+    /// The built-in copy has no `--user-data-dir`; every other copy is matched by its folder.
+    public static func classify(executable: String, arguments: [String], accounts: [Account]) -> String? {
         guard executable == mainExecutable else { return nil }
         if arguments.contains(where: { $0.hasPrefix("--type=") }) { return nil }
         let prefix = "--user-data-dir="
-        guard let arg = arguments.first(where: { $0.hasPrefix(prefix) }) else { return .one }
-        let value = String(arg.dropFirst(prefix.count))
-        let given = URL(fileURLWithPath: value).standardizedFileURL.path
-        return given == altDataDir.standardizedFileURL.path ? .two : nil
+        guard let arg = arguments.first(where: { $0.hasPrefix(prefix) }) else {
+            return accounts.first(where: { $0.isBuiltIn })?.id
+        }
+        let given = URL(fileURLWithPath: String(arg.dropFirst(prefix.count))).standardizedFileURL.path
+        return accounts.first(where: { !$0.isBuiltIn && $0.dataDirURL.standardizedFileURL.path == given })?.id
     }
 
-    /// Main process ids per account.
-    public static func running(altDataDir: URL) -> [AccountSlot: [Int32]] {
-        var result: [AccountSlot: [Int32]] = [:]
+    /// Main process ids per account id.
+    public static func running(accounts: [Account]) -> [String: [Int32]] {
+        var result: [String: [Int32]] = [:]
         let capacity = Int(proc_listallpids(nil, 0)) + 64
         var pids = [Int32](repeating: 0, count: capacity)
         let n = Int(proc_listallpids(&pids, Int32(capacity * MemoryLayout<Int32>.size)))
         for pid in pids.prefix(max(0, n)) where pid > 0 {
             guard let exe = executablePath(pid), exe == mainExecutable,
                   let args = arguments(pid),
-                  let slot = classify(executable: exe, arguments: args, altDataDir: altDataDir) else { continue }
-            result[slot, default: []].append(pid)
+                  let id = classify(executable: exe, arguments: args, accounts: accounts) else { continue }
+            result[id, default: []].append(pid)
         }
         return result
     }

@@ -25,7 +25,7 @@ struct ContentView: View {
             }
         }
         .task {
-            await model.reload(AccountSlot.allCases, force: false)
+            await model.reloadAll(force: false)
             while !Task.isCancelled {
                 await model.refreshProcesses()
                 try? await Task.sleep(for: .seconds(5))

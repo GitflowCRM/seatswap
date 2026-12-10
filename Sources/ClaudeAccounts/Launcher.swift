@@ -6,25 +6,26 @@ struct LauncherError: LocalizedError {
 }
 
 enum Launcher {
-    static let appURL = URL(fileURLWithPath: "/Applications/Claude.app")
+    static let claudeApp = URL(fileURLWithPath: "/Applications/Claude.app")
 
-    static func open(_ slot: AccountSlot, pid: Int32?, altDataDir: URL) async throws {
+    static func open(_ a: Account, pid: Int32?) async throws {
         if let pid {
             guard let app = NSRunningApplication(processIdentifier: pid) else {
-                throw LauncherError(errorDescription: "\(slot.name) could not be brought forward.")
+                throw LauncherError(errorDescription: "\(a.name) could not be brought forward.")
             }
             app.activate()
             return
         }
-        switch slot {
-        case .one:
-            let config = NSWorkspace.OpenConfiguration()
-            config.activates = true
-            _ = try await NSWorkspace.shared.openApplication(at: appURL, configuration: config)
-        case .two:
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        if a.isBuiltIn {
+            _ = try await NSWorkspace.shared.openApplication(at: claudeApp, configuration: config)
+        } else if let app = a.launcherURL, FileManager.default.fileExists(atPath: app.path) {
+            _ = try await NSWorkspace.shared.openApplication(at: app, configuration: config)
+        } else {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: ClaudeProcesses.mainExecutable)
-            process.arguments = ["--user-data-dir=\(altDataDir.path)"]
+            process.arguments = ["--user-data-dir=\(a.dataDir)"]
             process.standardOutput = FileHandle.nullDevice
             process.standardError = FileHandle.nullDevice
             process.standardInput = FileHandle.nullDevice
@@ -33,7 +34,7 @@ enum Launcher {
     }
 
     /// Closes only the given process, waits for it to exit, then opens the account again.
-    static func restart(_ slot: AccountSlot, pid: Int32, altDataDir: URL) async throws {
+    static func restart(_ a: Account, pid: Int32) async throws {
         if let app = NSRunningApplication(processIdentifier: pid) {
             app.terminate()
         } else {
@@ -42,14 +43,29 @@ enum Launcher {
         let deadline = Date().addingTimeInterval(15)
         while isAlive(pid) {
             if Date() > deadline {
-                throw LauncherError(errorDescription: "\(slot.name) did not close in time. Close it yourself, then open it again.")
+                throw LauncherError(errorDescription: "\(a.name) did not close in time. Close it yourself, then open it again.")
             }
             try await Task.sleep(for: .milliseconds(250))
         }
-        try await open(slot, pid: nil, altDataDir: altDataDir)
+        try await open(a, pid: nil)
     }
 
     static func isAlive(_ pid: Int32) -> Bool {
         kill(pid, 0) == 0 || errno == EPERM
+    }
+
+    static func pickFile(types: [String]) -> URL? {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = types.compactMap { .init(filenameExtension: $0) }
+        panel.canChooseDirectories = false
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+
+    static func pickFolder() -> URL? {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        return panel.runModal() == .OK ? panel.url : nil
     }
 }

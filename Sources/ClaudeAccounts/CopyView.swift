@@ -3,7 +3,8 @@ import ClaudeAccountsCore
 
 struct CopyView: View {
     @Environment(AppModel.self) private var model
-    @State private var from: AccountSlot = .one
+    @State private var fromId = Account.builtInId
+    @State private var toId = ""
     @State private var query = ""
     @State private var page = 1
     @State private var result: SessionPage?
@@ -11,29 +12,36 @@ struct CopyView: View {
     @State private var moving: SessionItem?
     private let perPage = 20
 
-    struct LoadKey: Hashable { let from: AccountSlot; let query: String; let page: Int; let rev: Int }
+    var from: Account { model.accounts.first { $0.id == fromId } ?? model.accounts[0] }
+    var to: Account {
+        model.accounts.first { $0.id == toId && $0.id != from.id } ?? model.accounts.first { $0.id != from.id } ?? from
+    }
+
+    struct LoadKey: Hashable { let from: Account; let query: String; let page: Int; let rev: Int }
     @State private var loading = false
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Picker("From", selection: $from) {
-                    ForEach(AccountSlot.allCases) { Text($0.name).tag($0) }
+                Picker("From", selection: $fromId) {
+                    ForEach(model.accounts) { Text($0.name).tag($0.id) }
                 }
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 260)
-                Text("To \(from.other.name)").foregroundStyle(.secondary)
+                .frame(maxWidth: 220)
+                Picker("To", selection: Binding(get: { to.id }, set: { toId = $0 })) {
+                    ForEach(model.accounts.filter { $0.id != from.id }) { Text($0.name).tag($0.id) }
+                }
+                .frame(maxWidth: 220)
                 Spacer()
                 TextField("Search title or folder", text: $query)
                     .textFieldStyle(.roundedBorder)
                     .frame(maxWidth: 260)
             }
             .padding(12)
-            if model.notSignedIn(from.other) {
+            if model.notSignedIn(to) {
                 HStack {
-                    Text("\(from.other.name) is not signed in. Open it and sign in to Claude.")
+                    Text("\(to.name) is not signed in. Open it and sign in to Claude.")
                     Spacer()
-                    Button("Open") { model.open(from.other) }
+                    Button("Open") { model.open(to) }
                 }
                 .padding(.horizontal, 12).padding(.bottom, 8)
             }
@@ -46,7 +54,7 @@ struct CopyView: View {
         .navigationTitle("Copy sessions")
         .toolbar {
             ToolbarItem {
-                Button { Task { await model.reload([from, from.other], force: true) } } label: {
+                Button { Task { await model.reload([from, to], force: true) } } label: {
                     Image(systemName: "arrow.clockwise")
                 }
                 .help("Refresh")
@@ -54,10 +62,10 @@ struct CopyView: View {
             }
         }
         .task(id: LoadKey(from: from, query: query, page: page, rev: model.revision)) { await load() }
-        .onChange(of: from) { page = 1 }
+        .onChange(of: fromId) { page = 1 }
         .onChange(of: query) { page = 1 }
         .sheet(item: $moving) { item in
-            CopySheet(item: item, from: from) { Task { await model.reload([from.other], force: false) } }
+            CopySheet(item: item, from: from, to: to) { Task { await model.reload([to], force: false) } }
         }
     }
 
@@ -115,7 +123,7 @@ struct CopyView: View {
 struct SessionRow: View {
     @Environment(AppModel.self) private var model
     let item: SessionItem
-    let from: AccountSlot
+    let from: Account
     let onCopy: () -> Void
     @State private var expanded = false
     @State private var children: [SessionNode]?
@@ -183,7 +191,8 @@ struct CopySheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let item: SessionItem
-    let from: AccountSlot
+    let from: Account
+    let to: Account
     let onFinished: () -> Void
 
     enum Phase: Equatable { case confirm, working, done, failed(String) }
@@ -191,7 +200,6 @@ struct CopySheet: View {
     @State private var confirmRestart = false
     @State private var restarting = false
 
-    var to: AccountSlot { from.other }
     var title: String { item.title.isEmpty ? "Untitled session" : item.title }
 
     var body: some View {

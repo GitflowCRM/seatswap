@@ -5,23 +5,38 @@ import XCTest
 final class Fixture {
     let root: URL
     let locations: Locations
+    let one: Account
+    let two: Account
+    let apps: URL
+    let helper: URL
     let fm = FileManager.default
     let accountId = "acc1"
     let orgId = "org1"
 
     init() throws {
         root = fm.temporaryDirectory.appendingPathComponent("claude-accounts-tests-\(UUID().uuidString)", isDirectory: true)
-        locations = Locations(claudeSupport: root.appendingPathComponent("Claude"),
-                              altSupport: root.appendingPathComponent("Claude-alt"),
-                              projectsRoot: root.appendingPathComponent("projects"))
+        apps = root.appendingPathComponent("Applications", isDirectory: true)
+        let claudeApp = apps.appendingPathComponent("Claude.app", isDirectory: true)
+        let support = root.appendingPathComponent("Support", isDirectory: true)
+        locations = Locations(appSupport: support, projectsRoot: root.appendingPathComponent("projects"),
+                              applicationsDir: apps, claudeApp: claudeApp)
+        one = Account(id: "claude", name: "Account 1", dataDir: support.appendingPathComponent("Claude").path)
+        two = Account(id: "two", name: "Account 2", dataDir: support.appendingPathComponent("Claude-alt").path)
+        helper = root.appendingPathComponent("helper-bin")
         try fm.createDirectory(at: locations.projectsRoot, withIntermediateDirectories: true)
-        for slot in AccountSlot.allCases {
+        try fm.createDirectory(at: claudeApp.appendingPathComponent("Contents/Resources"), withIntermediateDirectories: true)
+        try Data("ICNS".utf8).write(to: locations.claudeIcon)
+        // A real, signable executable to stand in for the launcher helper.
+        try fm.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"), to: helper)
+        for slot in [one, two] {
             try fm.createDirectory(at: folderURL(slot), withIntermediateDirectories: true)
             try writeConfig(slot, account: accountId, org: orgId)
         }
     }
 
-    func folderURL(_ slot: AccountSlot) -> URL {
+    func store() -> AccountStore { AccountStore(locations: locations, launcherHelper: helper) }
+
+    func folderURL(_ slot: Account) -> URL {
         locations.sessionsRoot(for: slot).appendingPathComponent("\(accountId)/\(orgId)", isDirectory: true)
     }
 
@@ -30,16 +45,16 @@ final class Fixture {
     }
 
     /// Writes the account's config.json, with an unrelated secret key that must never be needed.
-    func writeConfig(_ slot: AccountSlot, account: String?, org: String?) throws {
+    func writeConfig(_ slot: Account, account: String?, org: String?) throws {
         var obj: [String: Any] = ["oauth:tokenCache": "SECRET"]
         if let account { obj["lastKnownAccountUuid"] = account }
         if let org { obj["lastActiveOrgUuid"] = org }
-        try fm.createDirectory(at: locations.dataDir(for: slot), withIntermediateDirectories: true)
-        try JSONSerialization.data(withJSONObject: obj).write(to: locations.dataDir(for: slot).appendingPathComponent("config.json"))
+        try fm.createDirectory(at: slot.dataDirURL, withIntermediateDirectories: true)
+        try JSONSerialization.data(withJSONObject: obj).write(to: slot.dataDirURL.appendingPathComponent("config.json"))
     }
 
     @discardableResult
-    func add(_ slot: AccountSlot, title: String, cwd: String = "/Users/x/proj", parent: String? = nil,
+    func add(_ slot: Account, title: String, cwd: String = "/Users/x/proj", parent: String? = nil,
              activity: Double, transcriptAge: TimeInterval = 3600, folder: Bool = false,
              extra: [String: Any] = [:]) throws -> (local: String, cli: String) {
         let cli = UUID().uuidString.lowercased()
@@ -83,7 +98,7 @@ final class Fixture {
         try? fm.removeItem(at: root)
     }
 
-    func readRecord(_ slot: AccountSlot, _ id: String) throws -> [String: Any] {
+    func readRecord(_ slot: Account, _ id: String) throws -> [String: Any] {
         let d = try Data(contentsOf: folderURL(slot).appendingPathComponent("\(id).json"))
         return try JSONSerialization.jsonObject(with: d) as! [String: Any]
     }

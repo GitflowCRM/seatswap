@@ -97,9 +97,9 @@ extension SessionService {
     }
 
     /// The cached index of the account's folder; built once, then answered from memory.
-    func index(for slot: AccountSlot) throws -> (SessionFolder, SessionIndex) {
+    func index(for slot: Account) throws -> (SessionFolder, SessionIndex) {
         cacheLock.lock()
-        if let c = cache[slot] {
+        if let c = cache[slot.id] {
             cacheLock.unlock()
             return (c.summary, c.index)
         }
@@ -108,10 +108,10 @@ extension SessionService {
     }
 
     /// Resolves the sign-in again and reads the folder.
-    func buildIndex(for slot: AccountSlot) throws -> (SessionFolder, SessionIndex) {
+    func buildIndex(for slot: Account) throws -> (SessionFolder, SessionIndex) {
         let url: URL
         do { url = try resolveFolder(for: slot) } catch {
-            cacheLock.lock(); cache[slot] = nil; cacheLock.unlock()
+            cacheLock.lock(); cache[slot.id] = nil; cacheLock.unlock()
             throw error
         }
         let records = loadRecords(in: url)
@@ -120,19 +120,19 @@ extension SessionService {
                                     latestActivity: records.compactMap { $0.lastActivity }.max())
         let idx = SessionIndex(records: records)
         cacheLock.lock()
-        cache[slot] = CachedIndex(summary: summary, index: idx)
+        cache[slot.id] = CachedIndex(summary: summary, index: idx)
         cacheLock.unlock()
         return (summary, idx)
     }
 
     /// Re-reads the sign-in and the account's folder, and replaces its cache.
     @discardableResult
-    public func refresh(account slot: AccountSlot) throws -> SessionFolder {
+    public func refresh(account slot: Account) throws -> SessionFolder {
         try buildIndex(for: slot).0
     }
 
     /// The account's folder with its session count and latest activity, from the cache.
-    public func summary(for slot: AccountSlot) throws -> SessionFolder {
+    public func summary(for slot: Account) throws -> SessionFolder {
         try index(for: slot).0
     }
 
@@ -142,7 +142,7 @@ extension SessionService {
     }
 
     /// Root sessions of the account's chosen folder, newest first. `page` starts at 1.
-    public func listRootSessions(account: AccountSlot, query: String, page: Int, perPage: Int) throws -> SessionPage {
+    public func listRootSessions(account: Account, query: String, page: Int, perPage: Int) throws -> SessionPage {
         let (_, idx) = try index(for: account)
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         var roots = idx.rootIds.compactMap { idx.records[$0] }
@@ -163,7 +163,7 @@ extension SessionService {
     }
 
     /// The tree below a session (the session itself is not included).
-    public func subSessions(of rootId: String, account: AccountSlot) throws -> [SessionNode] {
+    public func subSessions(of rootId: String, account: Account) throws -> [SessionNode] {
         let (_, idx) = try index(for: account)
         guard idx.records[rootId] != nil else { throw CopyError.sessionNotFound(rootId) }
         func build(_ id: String, _ seen: inout Set<String>) -> [SessionNode] {
