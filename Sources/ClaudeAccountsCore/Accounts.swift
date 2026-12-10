@@ -83,6 +83,7 @@ public enum CopyError: LocalizedError, Equatable {
     case sameAccount
     case accountsFileUnreadable(String)
     case copyHistoryUnreadable(String)
+    case cancelled(String)
     case invalidName
     case nameTaken(String)
     case folderClash(String)
@@ -109,6 +110,8 @@ public enum CopyError: LocalizedError, Equatable {
             return "The accounts list could not be read: \(path)"
         case .copyHistoryUnreadable(let path):
             return "The copy history could not be read: \(path)"
+        case .cancelled(let to):
+            return "Copy cancelled. Nothing was added to \(to)."
         case .invalidName:
             return "Enter a name without slashes or colons."
         case .nameTaken(let name):

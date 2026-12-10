@@ -208,6 +208,8 @@ struct CopySheet: View {
     @State private var confirmRestart = false
     @State private var restarting = false
     @State private var earlier: CopyLogEntry?
+    @State private var progress: CopyProgress?
+    @State private var cancelFlag = CancelFlag()
 
     var title: String { item.title.isEmpty ? "Untitled session" : item.title }
 
@@ -223,10 +225,20 @@ struct CopySheet: View {
                 Text("Copy '\(title)' and \(subs) to \(to.name)? The original stays in \(from.name).")
                 HStack {
                     Spacer()
-                    Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).disabled(phase == .working)
+                    Button("Cancel") {
+                        if phase == .working { cancelFlag.cancel() } else { dismiss() }
+                    }.keyboardShortcut(.cancelAction)
                     Button(earlier == nil ? "Copy" : "Copy again") { run() }.keyboardShortcut(.defaultAction).disabled(phase == .working)
                 }
-                if phase == .working { ProgressView().controlSize(.small) }
+                if phase == .working {
+                    if let p = progress, p.bytesTotal > 0 {
+                        ProgressView(value: Double(p.bytesDone), total: Double(p.bytesTotal))
+                        Text("Copying session \(p.sessionIndex) of \(p.sessionCount) · \(Self.bytes(p.bytesDone)) of \(Self.bytes(p.bytesTotal))")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        ProgressView().controlSize(.small)
+                    }
+                }
             case .done:
                 Text("Copied. Restart \(to.name) to see it.")
                 HStack {
@@ -261,14 +273,20 @@ struct CopySheet: View {
         }
     }
 
+    static func bytes(_ n: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: n, countStyle: .file)
+    }
+
     func run() {
         phase = .working
-        let service = model.service, id = item.id, f = from, t = to
+        let service = model.service, id = item.id, f = from, t = to, flag = cancelFlag
         Task {
             do {
                 try await Task.detached {
                     let plan = try service.planCopy(rootId: id, from: f, to: t)
-                    _ = try service.copy(plan)
+                    _ = try service.copy(plan, progress: { p in
+                        Task { @MainActor in progress = p }
+                    }, isCancelled: { flag.isCancelled })
                 }.value
                 phase = .done
                 onFinished()
@@ -277,4 +295,12 @@ struct CopySheet: View {
             }
         }
     }
+}
+
+/// Set from the Cancel button, read by the copy running in the background.
+final class CancelFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    func cancel() { lock.lock(); value = true; lock.unlock() }
+    var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return value }
 }

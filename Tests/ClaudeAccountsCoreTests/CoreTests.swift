@@ -429,6 +429,76 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(try fx.snapshot(), before)
     }
 
+    func testProgressReachesTotalAndCancelLeavesNothing() throws {
+        let s = fx.service()
+        let p = try fx.add(fx.one, title: "P", activity: 1, folder: true)
+        for i in 1...3 { _ = try fx.add(fx.one, title: "C\(i)", parent: p.local, activity: Double(i + 1), folder: true) }
+        let plan = try s.planCopy(rootId: p.local, from: fx.one, to: fx.two)
+        XCTAssertGreaterThan(plan.totalBytes, 0)
+        var last: CopyProgress?
+        var seenSessions = Set<Int>()
+        _ = try s.copy(plan, progress: { last = $0; seenSessions.insert($0.sessionIndex) })
+        XCTAssertEqual(last?.bytesDone, plan.totalBytes)
+        XCTAssertEqual(last?.bytesTotal, plan.totalBytes)
+        XCTAssertEqual(last?.sessionCount, 4)
+        XCTAssertEqual(seenSessions, [1, 2, 3, 4])
+
+        // Cancel after the second progress report: every new file is removed.
+        let plan2 = try s.planCopy(rootId: p.local, from: fx.one, to: fx.two)
+        let before = try fx.snapshot()
+        var reports = 0
+        XCTAssertThrowsError(try s.copy(plan2, progress: { _ in reports += 1 }, isCancelled: { reports >= 2 })) {
+            XCTAssertEqual($0 as? CopyError, .cancelled("Account 2"))
+            XCTAssertEqual($0.localizedDescription, "Copy cancelled. Nothing was added to Account 2.")
+        }
+        XCTAssertEqual(try fx.snapshot(), before)
+    }
+
+    func testIdAcrossChunkBoundaryIsReplaced() throws {
+        let old = UUID().uuidString.lowercased(), new = UUID().uuidString.lowercased()
+        let mapper = IdMapper(pairs: [(old, new)])
+        var data = Data(repeating: 0x61, count: SessionService.chunkSize + 100)
+        data.replaceSubrange((SessionService.chunkSize - 10)..<(SessionService.chunkSize + 26), with: Data(old.utf8))
+        let src = fx.root.appendingPathComponent("big.jsonl"), dst = fx.root.appendingPathComponent("big.out")
+        try data.write(to: src)
+        let s = fx.service()
+        // Use the mapper through the same streaming code.
+        let run2 = SessionService.CopyRun(mapper: mapper, total: Int64(data.count), count: 1, toName: "x")
+        try s.streamReplace(from: src, to: dst, run: run2)
+        let out = try Data(contentsOf: dst)
+        XCTAssertEqual(out.count, data.count)
+        XCTAssertEqual(out.subdata(in: (SessionService.chunkSize - 10)..<(SessionService.chunkSize + 26)), Data(new.utf8))
+        XCTAssertNil(out.range(of: Data(old.utf8)))
+    }
+
+    func testLargeTranscriptCopiesFast() throws {
+        let s = fx.service()
+        let a = try fx.add(fx.one, title: "Big", activity: 1)
+        let oldCli = a.cli
+        // About 50 MB: 100,000 lines of ~500 bytes, each with both ids.
+        let line = "{\"sessionId\":\"\(oldCli)\",\"owner\":\"\(a.local)\",\"text\":\"" + String(repeating: "x", count: 400) + "\"}\n"
+        let block = Data(String(repeating: line, count: 1000).utf8)
+        var big = Data()
+        for _ in 0..<100 { big.append(block) }
+        let t = fx.locations.projectsRoot.appendingPathComponent("-Users-x-proj/\(oldCli).jsonl")
+        try big.write(to: t)
+        try fx.fm.setAttributes([.modificationDate: Date().addingTimeInterval(-3600)], ofItemAtPath: t.path)
+        let plan = try s.planCopy(rootId: a.local, from: fx.one, to: fx.two)
+        let started = Date()
+        let res = try s.copy(plan)
+        let elapsed = Date().timeIntervalSince(started)
+        XCTAssertLessThan(elapsed, 2.0)
+        let newRec = try fx.readRecord(fx.two, res[0].newId)
+        let newCli = newRec["cliSessionId"] as! String
+        let out = try Data(contentsOf: fx.locations.projectsRoot.appendingPathComponent("-Users-x-proj/\(newCli).jsonl"))
+        XCTAssertEqual(out.count, big.count)
+        XCTAssertNil(out.range(of: Data(oldCli.utf8)))
+        XCTAssertNil(out.range(of: Data(a.local.dropFirst(6).utf8)))
+        XCTAssertEqual(out.prefix(80), Data(("{\"sessionId\":\"\(newCli)\",\"owner\":\"" + res[0].newId).utf8).prefix(80))
+        let tail = String(decoding: out.suffix(520), as: UTF8.self)
+        XCTAssertTrue(tail.contains(newCli) && tail.contains(res[0].newId))
+    }
+
     func messageOf(_ e: CopyError) -> String { e.localizedDescription }
 }
 
