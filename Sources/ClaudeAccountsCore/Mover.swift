@@ -1,0 +1,201 @@
+import Foundation
+
+public struct PlannedSession: Sendable {
+    public let oldId: String
+    public let newId: String
+    public let oldCli: String
+    public let newCli: String
+    public let title: String
+    public let oldParentId: String?
+    public let newParentId: String?
+    let sourceRecord: URL
+    let transcript: URL
+    let newTranscript: URL
+    let cliFolder: URL?
+    let newCliFolder: URL?
+    let lastAssistantIsCli: Bool
+}
+
+public struct MovePlan: Sendable {
+    public let rootId: String
+    public let from: AccountSlot
+    public let to: AccountSlot
+    public let rootTitle: String
+    public let sessions: [PlannedSession]
+    let targetFolder: URL
+    /// Old to new, local ids first, longest first.
+    let replacements: [(String, String)]
+
+    public var subSessionCount: Int { sessions.count - 1 }
+}
+
+public struct MovedSession: Equatable, Sendable {
+    public let oldId: String
+    public let newId: String
+    public let title: String
+    public let newParentId: String?
+}
+
+extension SessionService {
+    static let removedKeys = ["bridgeSessionIds", "pinCopyId", "remoteMcpServersConfig", "connectorKeyHolders",
+                              "cliMcpAppServerNames", "interruptedAwaitingPerson", "turnOpenAt", "lastAssistantUuid"]
+    static let textExtensions: Set<String> = ["jsonl", "json", "txt", "md"]
+    static let runningWindow: TimeInterval = 60
+
+    func newUUID() -> String { UUID().uuidString.lowercased() }
+
+    func findTranscript(cli: String, title: String) throws -> URL {
+        var matches: [URL] = []
+        for project in subdirectories(locations.projectsRoot) {
+            let f = project.appendingPathComponent("\(cli).jsonl")
+            if fm.fileExists(atPath: f.path) { matches.append(f) }
+        }
+        if matches.isEmpty { throw MoveError.transcriptMissing(title: title) }
+        if matches.count > 1 { throw MoveError.transcriptAmbiguous(title: title) }
+        return matches[0]
+    }
+
+    func checkNotRunning(_ s: PlannedSession) throws {
+        let attrs = try? fm.attributesOfItem(atPath: s.transcript.path)
+        if let m = attrs?[.modificationDate] as? Date, now().timeIntervalSince(m) < Self.runningWindow {
+            throw MoveError.stillRunning(title: s.title)
+        }
+    }
+
+    public func planMove(rootId: String, from: AccountSlot, to: AccountSlot) throws -> MovePlan {
+        guard from != to else { throw MoveError.sameAccount }
+        let (_, idx) = try index(for: from)
+        let target = try chosenFolder(for: to)
+        guard let root = idx.records[rootId] else { throw MoveError.sessionNotFound(rootId) }
+        let ids = [rootId] + idx.descendants(of: rootId)
+
+        var localMap: [String: String] = [:]
+        var cliMap: [String: String] = [:]
+        for id in ids {
+            guard let r = idx.records[id] else { throw MoveError.sessionNotFound(id) }
+            guard let cli = r.cliSessionId, !cli.isEmpty else { throw MoveError.noTranscriptId(title: r.title) }
+            localMap[id] = "local_" + newUUID()
+            cliMap[cli] = newUUID()
+        }
+
+        var planned: [PlannedSession] = []
+        for id in ids {
+            let r = idx.records[id]!
+            let cli = r.cliSessionId!
+            let transcript = try findTranscript(cli: cli, title: r.title)
+            let dir = transcript.deletingLastPathComponent()
+            let cliFolder = dir.appendingPathComponent(cli, isDirectory: true)
+            var isDir: ObjCBool = false
+            let hasFolder = fm.fileExists(atPath: cliFolder.path, isDirectory: &isDir) && isDir.boolValue
+            let newCli = cliMap[cli]!
+            let parent = r.parentId.flatMap { localMap[$0] != nil && id != rootId ? $0 : nil }
+            let la = r.json["lastAssistantCliSessionId"] as? String
+            planned.append(PlannedSession(
+                oldId: id, newId: localMap[id]!, oldCli: cli, newCli: newCli, title: r.title,
+                oldParentId: parent, newParentId: parent.flatMap { localMap[$0] },
+                sourceRecord: r.url,
+                transcript: transcript, newTranscript: dir.appendingPathComponent("\(newCli).jsonl"),
+                cliFolder: hasFolder ? cliFolder : nil,
+                newCliFolder: hasFolder ? dir.appendingPathComponent(newCli, isDirectory: true) : nil,
+                lastAssistantIsCli: la == nil || la == cli))
+        }
+        let reps = (localMap.map { ($0.key, $0.value) } + cliMap.map { ($0.key, $0.value) })
+        let plan = MovePlan(rootId: rootId, from: from, to: to, rootTitle: root.title, sessions: planned,
+                            targetFolder: target.url, replacements: reps)
+        for s in planned { try checkNotRunning(s) }
+        for s in planned {
+            let f = target.url.appendingPathComponent("\(s.newId).json")
+            if fm.fileExists(atPath: f.path) { throw MoveError.targetExists(f.lastPathComponent) }
+        }
+        return plan
+    }
+
+    func replaced(_ text: String, _ reps: [(String, String)]) -> String {
+        var out = text
+        for (old, new) in reps { out = out.replacingOccurrences(of: old, with: new) }
+        return out
+    }
+
+    func deepReplace(_ value: Any, _ reps: [(String, String)]) -> Any {
+        if let s = value as? String { return replaced(s, reps) }
+        if let d = value as? [String: Any] {
+            var out: [String: Any] = [:]
+            for (k, v) in d { out[replaced(k, reps)] = deepReplace(v, reps) }
+            return out
+        }
+        if let a = value as? [Any] { return a.map { deepReplace($0, reps) } }
+        return value
+    }
+
+    func writeReplaced(from: URL, to: URL, _ reps: [(String, String)]) throws {
+        let data = try Data(contentsOf: from)
+        guard let text = String(data: data, encoding: .utf8) else { throw MoveError.unreadable(from.lastPathComponent) }
+        try Data(replaced(text, reps).utf8).write(to: to, options: .atomic)
+    }
+
+    func copyFolder(from: URL, to: URL, _ reps: [(String, String)]) throws {
+        try fm.createDirectory(at: to, withIntermediateDirectories: true)
+        let entries = try fm.contentsOfDirectory(at: from, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey], options: [])
+        for e in entries {
+            let dest = to.appendingPathComponent(e.lastPathComponent)
+            let values = try e.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            if values.isSymbolicLink == true {
+                try fm.copyItem(at: e, to: dest)
+            } else if values.isDirectory == true {
+                try copyFolder(from: e, to: dest, reps)
+            } else if Self.textExtensions.contains(e.pathExtension.lowercased()),
+                      let text = String(data: try Data(contentsOf: e), encoding: .utf8) {
+                try Data(replaced(text, reps).utf8).write(to: dest, options: .atomic)
+            } else {
+                try fm.copyItem(at: e, to: dest)
+            }
+        }
+    }
+
+    public func move(_ plan: MovePlan) throws -> [MovedSession] {
+        for s in plan.sessions {
+            try checkNotRunning(s)
+            let f = plan.targetFolder.appendingPathComponent("\(s.newId).json")
+            if fm.fileExists(atPath: f.path) { throw MoveError.targetExists(f.lastPathComponent) }
+        }
+        var created: [URL] = []
+        do {
+            for s in plan.sessions {
+                try writeReplaced(from: s.transcript, to: s.newTranscript, plan.replacements)
+                created.append(s.newTranscript)
+                if let src = s.cliFolder, let dst = s.newCliFolder {
+                    created.append(dst)
+                    try copyFolder(from: src, to: dst, plan.replacements)
+                }
+            }
+            for s in plan.sessions {
+                let data = try Data(contentsOf: s.sourceRecord)
+                guard var json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                    throw MoveError.unreadable(s.sourceRecord.lastPathComponent)
+                }
+                json = deepReplace(json, plan.replacements) as! [String: Any]
+                for k in Self.removedKeys { json.removeValue(forKey: k) }
+                json["sessionId"] = s.newId
+                json["cliSessionId"] = s.newCli
+                if json["lastAssistantCliSessionId"] != nil, s.lastAssistantIsCli {
+                    json["lastAssistantCliSessionId"] = s.newCli
+                }
+                let out = try JSONSerialization.data(withJSONObject: json, options: [.withoutEscapingSlashes])
+                let final = plan.targetFolder.appendingPathComponent("\(s.newId).json")
+                let tmp = plan.targetFolder.appendingPathComponent(".\(s.newId).json.tmp")
+                try out.write(to: tmp)
+                created.append(tmp)
+                if fm.fileExists(atPath: final.path) { throw MoveError.targetExists(final.lastPathComponent) }
+                try fm.moveItem(at: tmp, to: final)
+                created.removeAll { $0 == tmp }
+                created.append(final)
+            }
+        } catch {
+            for u in created.reversed() { try? fm.removeItem(at: u) }
+            throw error
+        }
+        return plan.sessions.map {
+            MovedSession(oldId: $0.oldId, newId: $0.newId, title: $0.title, newParentId: $0.newParentId)
+        }
+    }
+}
