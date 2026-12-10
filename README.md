@@ -4,19 +4,47 @@ Seatswap is a Mac app that runs the Claude desktop app on several accounts side 
 
 This is an independent tool. It is not made by or affiliated with Anthropic. It reads Claude's local files, and their format may change with any Claude update.
 
+## Install
+
+1. Download the DMG from Releases.
+2. Open it and drag Seatswap to Applications.
+
+The app is not notarized, so macOS blocks the first open. Do one of these:
+
+- Right-click Seatswap, then choose Open.
+- Open System Settings, go to Privacy & Security, and choose Open Anyway.
+- Or run `xattr -dr com.apple.quarantine /Applications/Seatswap.app`.
+
 ## Requirements
 
 - macOS 14 or later
 - The Claude desktop app in `/Applications`
-- Xcode with Swift 6, to build it
 
-## Build and install
+## Build from source
+
+You need macOS 14 or later and full Xcode 16 or later with the Swift 6 toolchain. The command line tools from `xcode-select --install` are not enough, because the tests need XCTest.
 
 ```
+git clone https://github.com/GitflowCRM/seatswap.git
+cd seatswap
+swift test
 scripts/build-app.sh
 ```
 
 Then copy `build/Seatswap.app` to `/Applications`.
+
+To make a DMG, run `scripts/make-dmg.sh 0.1.0`. It writes `build/Seatswap-0.1.0.dmg` and prints its sha256.
+
+### Demo mode
+
+Demo mode shows fake accounts and sessions, so you can take screenshots without private data. It never reads or writes your real folders, and it never starts or stops Claude.
+
+```
+swift run seatswap-demo-data /tmp/seatswap-demo
+open build/Seatswap.app --args --demo /tmp/seatswap-demo
+```
+
+The folder must be new or empty. Which accounts show as running comes from `demo-state.json` in that folder.
 
 ## How it works
 
@@ -38,6 +66,16 @@ Then copy `build/Seatswap.app` to `/Applications`.
 **Accounts.** Open or restart each copy. Create a new copy with a name, an icon and a data folder. Rename it, change its icon, or remove it. Removing deletes the app only. The data folder stays.
 
 **Copy sessions.** Pick a source and a target copy. Search the list, page through it and open the sub sessions. A warning shows when a session was already copied to the target. A progress bar shows the copy, and you can cancel it. A cancelled copy removes everything it added.
+
+## Screenshots
+
+![Accounts](docs/screenshots/accounts.png)
+
+![Copy sessions](docs/screenshots/copy-sessions.png)
+
+![Copy progress](docs/screenshots/copy-progress.png)
+
+![New Claude](docs/screenshots/new-claude.png)
 
 ## Data the app keeps
 
