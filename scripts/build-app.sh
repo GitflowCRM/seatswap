@@ -1,7 +1,9 @@
 #!/bin/bash
 # Builds "Seatswap.app" into build/. Does not install it.
+# Usage: scripts/build-app.sh [version]   (a plain build without a version is 0.0.0)
 set -euo pipefail
 cd "$(dirname "$0")/.."
+VERSION="${1:-0.0.0}"
 
 swift build -c release
 BIN="$(swift build -c release --show-bin-path)/Seatswap"
@@ -23,8 +25,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleIdentifier</key><string>local.seatswap</string>
   <key>CFBundleExecutable</key><string>Seatswap</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.0</string>
-  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleShortVersionString</key><string>${VERSION}</string>
+  <key>CFBundleVersion</key><string>${VERSION}</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
