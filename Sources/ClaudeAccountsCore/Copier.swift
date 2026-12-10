@@ -13,10 +13,9 @@ public struct PlannedSession: Sendable {
     let newTranscript: URL
     let cliFolder: URL?
     let newCliFolder: URL?
-    let lastAssistantIsCli: Bool
 }
 
-public struct MovePlan: Sendable {
+public struct CopyPlan: Sendable {
     public let rootId: String
     public let from: AccountSlot
     public let to: AccountSlot
@@ -29,7 +28,7 @@ public struct MovePlan: Sendable {
     public var subSessionCount: Int { sessions.count - 1 }
 }
 
-public struct MovedSession: Equatable, Sendable {
+public struct CopiedSession: Equatable, Sendable {
     public let oldId: String
     public let newId: String
     public let title: String
@@ -50,30 +49,30 @@ extension SessionService {
             let f = project.appendingPathComponent("\(cli).jsonl")
             if fm.fileExists(atPath: f.path) { matches.append(f) }
         }
-        if matches.isEmpty { throw MoveError.transcriptMissing(title: title) }
-        if matches.count > 1 { throw MoveError.transcriptAmbiguous(title: title) }
+        if matches.isEmpty { throw CopyError.transcriptMissing(title: title) }
+        if matches.count > 1 { throw CopyError.transcriptAmbiguous(title: title) }
         return matches[0]
     }
 
     func checkNotRunning(_ s: PlannedSession) throws {
         let attrs = try? fm.attributesOfItem(atPath: s.transcript.path)
         if let m = attrs?[.modificationDate] as? Date, now().timeIntervalSince(m) < Self.runningWindow {
-            throw MoveError.stillRunning(title: s.title)
+            throw CopyError.stillRunning(title: s.title)
         }
     }
 
-    public func planMove(rootId: String, from: AccountSlot, to: AccountSlot) throws -> MovePlan {
-        guard from != to else { throw MoveError.sameAccount }
+    public func planCopy(rootId: String, from: AccountSlot, to: AccountSlot) throws -> CopyPlan {
+        guard from != to else { throw CopyError.sameAccount }
         let (_, idx) = try index(for: from)
         let target = try chosenFolder(for: to)
-        guard let root = idx.records[rootId] else { throw MoveError.sessionNotFound(rootId) }
+        guard let root = idx.records[rootId] else { throw CopyError.sessionNotFound(rootId) }
         let ids = [rootId] + idx.descendants(of: rootId)
 
         var localMap: [String: String] = [:]
         var cliMap: [String: String] = [:]
         for id in ids {
-            guard let r = idx.records[id] else { throw MoveError.sessionNotFound(id) }
-            guard let cli = r.cliSessionId, !cli.isEmpty else { throw MoveError.noTranscriptId(title: r.title) }
+            guard let r = idx.records[id] else { throw CopyError.sessionNotFound(id) }
+            guard let cli = r.cliSessionId, !cli.isEmpty else { throw CopyError.noTranscriptId(title: r.title) }
             localMap[id] = "local_" + newUUID()
             cliMap[cli] = newUUID()
         }
@@ -89,23 +88,21 @@ extension SessionService {
             let hasFolder = fm.fileExists(atPath: cliFolder.path, isDirectory: &isDir) && isDir.boolValue
             let newCli = cliMap[cli]!
             let parent = r.parentId.flatMap { localMap[$0] != nil && id != rootId ? $0 : nil }
-            let la = r.json["lastAssistantCliSessionId"] as? String
             planned.append(PlannedSession(
                 oldId: id, newId: localMap[id]!, oldCli: cli, newCli: newCli, title: r.title,
                 oldParentId: parent, newParentId: parent.flatMap { localMap[$0] },
                 sourceRecord: r.url,
                 transcript: transcript, newTranscript: dir.appendingPathComponent("\(newCli).jsonl"),
                 cliFolder: hasFolder ? cliFolder : nil,
-                newCliFolder: hasFolder ? dir.appendingPathComponent(newCli, isDirectory: true) : nil,
-                lastAssistantIsCli: la == nil || la == cli))
+                newCliFolder: hasFolder ? dir.appendingPathComponent(newCli, isDirectory: true) : nil))
         }
         let reps = (localMap.map { ($0.key, $0.value) } + cliMap.map { ($0.key, $0.value) })
-        let plan = MovePlan(rootId: rootId, from: from, to: to, rootTitle: root.title, sessions: planned,
+        let plan = CopyPlan(rootId: rootId, from: from, to: to, rootTitle: root.title, sessions: planned,
                             targetFolder: target.url, replacements: reps)
         for s in planned { try checkNotRunning(s) }
         for s in planned {
             let f = target.url.appendingPathComponent("\(s.newId).json")
-            if fm.fileExists(atPath: f.path) { throw MoveError.targetExists(f.lastPathComponent) }
+            if fm.fileExists(atPath: f.path) { throw CopyError.targetExists(f.lastPathComponent) }
         }
         return plan
     }
@@ -129,7 +126,7 @@ extension SessionService {
 
     func writeReplaced(from: URL, to: URL, _ reps: [(String, String)]) throws {
         let data = try Data(contentsOf: from)
-        guard let text = String(data: data, encoding: .utf8) else { throw MoveError.unreadable(from.lastPathComponent) }
+        guard let text = String(data: data, encoding: .utf8) else { throw CopyError.unreadable(from.lastPathComponent) }
         try Data(replaced(text, reps).utf8).write(to: to, options: .atomic)
     }
 
@@ -152,11 +149,11 @@ extension SessionService {
         }
     }
 
-    public func move(_ plan: MovePlan) throws -> [MovedSession] {
+    public func copy(_ plan: CopyPlan) throws -> [CopiedSession] {
         for s in plan.sessions {
             try checkNotRunning(s)
             let f = plan.targetFolder.appendingPathComponent("\(s.newId).json")
-            if fm.fileExists(atPath: f.path) { throw MoveError.targetExists(f.lastPathComponent) }
+            if fm.fileExists(atPath: f.path) { throw CopyError.targetExists(f.lastPathComponent) }
         }
         var created: [URL] = []
         do {
@@ -171,13 +168,14 @@ extension SessionService {
             for s in plan.sessions {
                 let data = try Data(contentsOf: s.sourceRecord)
                 guard var json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                    throw MoveError.unreadable(s.sourceRecord.lastPathComponent)
+                    throw CopyError.unreadable(s.sourceRecord.lastPathComponent)
                 }
+                let oldJson = json
                 json = deepReplace(json, plan.replacements) as! [String: Any]
                 for k in Self.removedKeys { json.removeValue(forKey: k) }
                 json["sessionId"] = s.newId
                 json["cliSessionId"] = s.newCli
-                if json["lastAssistantCliSessionId"] != nil, s.lastAssistantIsCli {
+                if let la = oldJson["lastAssistantCliSessionId"] as? String, la == s.oldCli {
                     json["lastAssistantCliSessionId"] = s.newCli
                 }
                 let out = try JSONSerialization.data(withJSONObject: json, options: [.withoutEscapingSlashes])
@@ -185,7 +183,7 @@ extension SessionService {
                 let tmp = plan.targetFolder.appendingPathComponent(".\(s.newId).json.tmp")
                 try out.write(to: tmp)
                 created.append(tmp)
-                if fm.fileExists(atPath: final.path) { throw MoveError.targetExists(final.lastPathComponent) }
+                if fm.fileExists(atPath: final.path) { throw CopyError.targetExists(final.lastPathComponent) }
                 try fm.moveItem(at: tmp, to: final)
                 created.removeAll { $0 == tmp }
                 created.append(final)
@@ -194,8 +192,9 @@ extension SessionService {
             for u in created.reversed() { try? fm.removeItem(at: u) }
             throw error
         }
+        _ = try? refresh(account: plan.to)
         return plan.sessions.map {
-            MovedSession(oldId: $0.oldId, newId: $0.newId, title: $0.title, newParentId: $0.newParentId)
+            CopiedSession(oldId: $0.oldId, newId: $0.newId, title: $0.title, newParentId: $0.newParentId)
         }
     }
 }

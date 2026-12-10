@@ -3,7 +3,7 @@ import ClaudeAccountsCore
 
 enum Section: String, CaseIterable, Identifiable {
     case accounts = "Accounts"
-    case move = "Move sessions"
+    case copy = "Copy sessions"
     var id: String { rawValue }
     var symbol: String { self == .accounts ? "person.2" : "arrow.left.arrow.right" }
 }
@@ -21,13 +21,14 @@ struct ContentView: View {
         } detail: {
             switch selection ?? .accounts {
             case .accounts: AccountsView()
-            case .move: MoveView()
+            case .copy: CopyView()
             }
         }
         .task {
+            await model.reload(AccountSlot.allCases, force: false)
             while !Task.isCancelled {
                 await model.refreshProcesses()
-                try? await Task.sleep(for: .seconds(2))
+                try? await Task.sleep(for: .seconds(5))
             }
         }
         .alert("Claude Accounts", isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } })) {

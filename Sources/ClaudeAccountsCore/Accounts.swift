@@ -53,7 +53,7 @@ public struct SessionFolder: Identifiable, Hashable, Sendable {
     public var id: String { "\(accountId)/\(orgId)" }
 }
 
-public enum MoveError: LocalizedError, Equatable {
+public enum CopyError: LocalizedError, Equatable {
     case sessionFolderNotChosen(AccountSlot)
     case chosenFolderMissing(AccountSlot)
     case sameAccount
@@ -80,7 +80,7 @@ public enum MoveError: LocalizedError, Equatable {
         case .transcriptAmbiguous(let title):
             return "The transcript of '\(title)' was found in more than one place."
         case .noTranscriptId(let title):
-            return "'\(title)' has no transcript to move."
+            return "'\(title)' has no transcript to copy."
         case .stillRunning(let title):
             return "'\(title)' is still running. Stop it first."
         case .targetExists(let name):
@@ -97,6 +97,9 @@ public final class SessionService: @unchecked Sendable {
     let defaults: UserDefaults
     let now: () -> Date
     let fm = FileManager.default
+    struct CachedIndex { let folderId: String; let summary: SessionFolder; let index: SessionIndex }
+    let cacheLock = NSLock()
+    var cache: [AccountSlot: CachedIndex] = [:]
 
     public init(locations: Locations = .live(), defaults: UserDefaults = .standard, now: @escaping () -> Date = { Date() }) {
         self.locations = locations
@@ -114,6 +117,7 @@ public final class SessionService: @unchecked Sendable {
             for org in subdirectories(acc) {
                 let records = loadRecords(in: org)
                 let latest = records.compactMap { $0.lastActivity }.max()
+                if records.isEmpty { continue }
                 result.append(SessionFolder(accountId: acc.lastPathComponent, orgId: org.lastPathComponent,
                                             url: org, sessionCount: records.count, latestActivity: latest))
             }
@@ -126,20 +130,20 @@ public final class SessionService: @unchecked Sendable {
     }
 
     public func chooseFolder(_ folder: SessionFolder, for slot: AccountSlot) {
+        cacheLock.lock(); cache[slot] = nil; cacheLock.unlock()
         defaults.set(folder.id, forKey: Self.key(slot))
     }
 
     public func chosenFolder(for slot: AccountSlot) throws -> SessionFolder {
-        guard let id = chosenFolderId(for: slot) else { throw MoveError.sessionFolderNotChosen(slot) }
+        guard let id = chosenFolderId(for: slot) else { throw CopyError.sessionFolderNotChosen(slot) }
         let url = locations.sessionsRoot(for: slot).appendingPathComponent(id, isDirectory: true)
         var isDir: ObjCBool = false
         guard fm.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue else {
-            throw MoveError.chosenFolderMissing(slot)
+            throw CopyError.chosenFolderMissing(slot)
         }
         let parts = id.split(separator: "/").map(String.init)
-        let records = loadRecords(in: url)
         return SessionFolder(accountId: parts[0], orgId: parts.count > 1 ? parts[1] : "", url: url,
-                             sessionCount: records.count, latestActivity: records.compactMap { $0.lastActivity }.max())
+                             sessionCount: 0, latestActivity: nil)
     }
 
     func subdirectories(_ url: URL) -> [URL] {

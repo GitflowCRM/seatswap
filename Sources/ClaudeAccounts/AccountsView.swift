@@ -14,6 +14,15 @@ struct AccountsView: View {
             .padding(20)
         }
         .navigationTitle("Accounts")
+        .toolbar {
+            ToolbarItem {
+                Button { Task { await model.reload(AccountSlot.allCases, force: true) } } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .help("Refresh")
+                .disabled(!model.loading.isEmpty)
+            }
+        }
     }
 }
 
@@ -26,7 +35,7 @@ struct AccountRow: View {
 
     var body: some View {
         let running = model.isRunning(slot)
-        let chosen = model.chosen(slot)
+        let chosen = model.chosen[slot]
         GroupBox {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
@@ -42,7 +51,9 @@ struct AccountRow: View {
                     }
                 }
                 Divider()
-                if let chosen, !changing {
+                if model.loading.contains(slot) && chosen == nil {
+                    HStack { ProgressView().controlSize(.small); Text("Loading sessions") }
+                } else if let chosen, !changing {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Session folder").font(.caption).foregroundStyle(.secondary)
@@ -50,6 +61,7 @@ struct AccountRow: View {
                             Text(summary(chosen)).font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
+                        if model.loading.contains(slot) { ProgressView().controlSize(.small) }
                         Button("Change") { changing = true }
                     }
                 } else {
@@ -80,10 +92,10 @@ struct FolderPicker: View {
     let onDone: () -> Void
 
     var body: some View {
-        let folders = model.service.foundFolders(for: slot)
+        let folders = model.found[slot] ?? []
         VStack(alignment: .leading, spacing: 8) {
             Text("Choose which sign-in this account uses").font(.headline)
-            if folders.isEmpty {
+            if folders.isEmpty && !model.loading.contains(slot) {
                 Text("No session folders were found for \(slot.name). Open it and sign in first.")
                     .foregroundStyle(.secondary)
             }
@@ -95,11 +107,11 @@ struct FolderPicker: View {
                         Text("\(f.sessionCount) sessions, latest \(latest)").font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button("Use this") { model.choose(f, for: slot); onDone() }
+                    Button("Use this") { Task { await model.choose(f, for: slot); onDone() } }
                 }
                 Divider()
             }
-            if model.chosen(slot) != nil {
+            if model.chosen[slot] != nil {
                 Button("Cancel", action: onDone)
             }
         }

@@ -1,7 +1,7 @@
 import SwiftUI
 import ClaudeAccountsCore
 
-struct MoveView: View {
+struct CopyView: View {
     @Environment(AppModel.self) private var model
     @State private var from: AccountSlot = .one
     @State private var query = ""
@@ -12,6 +12,7 @@ struct MoveView: View {
     private let perPage = 20
 
     struct LoadKey: Hashable { let from: AccountSlot; let query: String; let page: Int; let rev: Int }
+    @State private var loading = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -33,12 +34,22 @@ struct MoveView: View {
             Divider()
             pager.padding(10)
         }
-        .navigationTitle("Move sessions")
-        .task(id: LoadKey(from: from, query: query, page: page, rev: model.folderRevision)) { await load() }
+        .frame(maxHeight: .infinity, alignment: .top)
+        .navigationTitle("Copy sessions")
+        .toolbar {
+            ToolbarItem {
+                Button { Task { await model.reload([from, from.other], force: true) } } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .help("Refresh")
+                .disabled(!model.loading.isEmpty)
+            }
+        }
+        .task(id: LoadKey(from: from, query: query, page: page, rev: model.revision)) { await load() }
         .onChange(of: from) { page = 1 }
         .onChange(of: query) { page = 1 }
         .sheet(item: $moving) { item in
-            MoveSheet(item: item, from: from) { Task { await load() } }
+            CopySheet(item: item, from: from) { Task { await model.reload([from.other], force: false) } }
         }
     }
 
@@ -55,7 +66,7 @@ struct MoveView: View {
                 SessionRow(item: item, from: from) { moving = item }
             }
         } else {
-            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            VStack { ProgressView("Loading sessions") }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -64,6 +75,7 @@ struct MoveView: View {
         let start = total == 0 ? 0 : (page - 1) * perPage + 1
         let end = min(page * perPage, total)
         return HStack {
+            if loading { ProgressView().controlSize(.small) }
             Text(total == 0 ? "0 of 0" : "\(start)–\(end) of \(total)").foregroundStyle(.secondary)
             Spacer()
             Button { page -= 1 } label: { Image(systemName: "chevron.left") }.disabled(page <= 1)
@@ -73,6 +85,8 @@ struct MoveView: View {
 
     func load() async {
         let service = model.service, f = from, q = query, p = page
+        loading = true
+        defer { loading = false }
         do {
             let r = try await Task.detached { try service.listRootSessions(account: f, query: q, page: p, perPage: 20) }.value
             result = r; error = nil
@@ -86,7 +100,7 @@ struct SessionRow: View {
     @Environment(AppModel.self) private var model
     let item: SessionItem
     let from: AccountSlot
-    let onMove: () -> Void
+    let onCopy: () -> Void
     @State private var expanded = false
     @State private var children: [SessionNode]?
 
@@ -111,7 +125,7 @@ struct SessionRow: View {
                     .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Move…", action: onMove)
+                Button("Copy…", action: onCopy)
             }
             if expanded, let children {
                 SubTree(nodes: children, depth: 1)
@@ -149,7 +163,7 @@ struct SubTree: View {
     }
 }
 
-struct MoveSheet: View {
+struct CopySheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let item: SessionItem
@@ -169,15 +183,15 @@ struct MoveSheet: View {
             switch phase {
             case .confirm, .working:
                 let subs = item.subSessionCount == 1 ? "1 sub session" : "\(item.subSessionCount) sub sessions"
-                Text("Move '\(title)' and \(subs) to \(to.name)? The original stays in \(from.name).")
+                Text("Copy '\(title)' and \(subs) to \(to.name)? The original stays in \(from.name).")
                 HStack {
                     Spacer()
                     Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).disabled(phase == .working)
-                    Button("Move") { run() }.keyboardShortcut(.defaultAction).disabled(phase == .working)
+                    Button("Copy") { run() }.keyboardShortcut(.defaultAction).disabled(phase == .working)
                 }
                 if phase == .working { ProgressView().controlSize(.small) }
             case .done:
-                Text("Moved. Restart \(to.name) to see it.")
+                Text("Copied. Restart \(to.name) to see it.")
                 HStack {
                     Spacer()
                     Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -210,8 +224,8 @@ struct MoveSheet: View {
         Task {
             do {
                 try await Task.detached {
-                    let plan = try service.planMove(rootId: id, from: f, to: t)
-                    _ = try service.move(plan)
+                    let plan = try service.planCopy(rootId: id, from: f, to: t)
+                    _ = try service.copy(plan)
                 }.value
                 phase = .done
                 onFinished()

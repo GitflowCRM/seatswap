@@ -1,20 +1,16 @@
 import Foundation
 
 /// A session record, kept as generic JSON so unknown fields survive.
+/// Only the fields the list needs. The full record is read at copy time.
 struct SessionRecord {
     let id: String
     let url: URL
-    let json: [String: Any]
-
-    var title: String { json["title"] as? String ?? "" }
-    var cwd: String { json["cwd"] as? String ?? "" }
-    var isArchived: Bool { json["isArchived"] as? Bool ?? false }
-    var cliSessionId: String? { json["cliSessionId"] as? String }
-    var parentId: String? { (json["spawnedFrom"] as? [String: Any])?["sessionId"] as? String }
-    var lastActivity: Date? {
-        guard let n = json["lastActivityAt"] as? NSNumber else { return nil }
-        return Date(timeIntervalSince1970: n.doubleValue / 1000)
-    }
+    let title: String
+    let cwd: String
+    let isArchived: Bool
+    let cliSessionId: String?
+    let parentId: String?
+    let lastActivity: Date?
 }
 
 public struct SessionItem: Identifiable, Equatable, Sendable {
@@ -91,14 +87,48 @@ extension SessionService {
                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let id = obj["sessionId"] as? String,
                   id == f.deletingPathExtension().lastPathComponent else { continue }
-            out.append(SessionRecord(id: id, url: f, json: obj))
+            let activity = (obj["lastActivityAt"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue / 1000) }
+            out.append(SessionRecord(
+                id: id, url: f, title: obj["title"] as? String ?? "", cwd: obj["cwd"] as? String ?? "",
+                isArchived: obj["isArchived"] as? Bool ?? false, cliSessionId: obj["cliSessionId"] as? String,
+                parentId: (obj["spawnedFrom"] as? [String: Any])?["sessionId"] as? String, lastActivity: activity))
         }
         return out
     }
 
+    /// The cached index of the account's chosen folder; built once, then answered from memory.
     func index(for slot: AccountSlot) throws -> (SessionFolder, SessionIndex) {
         let folder = try chosenFolder(for: slot)
-        return (folder, SessionIndex(records: loadRecords(in: folder.url)))
+        cacheLock.lock()
+        if let c = cache[slot], c.folderId == folder.id {
+            cacheLock.unlock()
+            return (c.summary, c.index)
+        }
+        cacheLock.unlock()
+        return try buildIndex(for: slot, folder: folder)
+    }
+
+    func buildIndex(for slot: AccountSlot, folder: SessionFolder) throws -> (SessionFolder, SessionIndex) {
+        let records = loadRecords(in: folder.url)
+        let summary = SessionFolder(accountId: folder.accountId, orgId: folder.orgId, url: folder.url,
+                                    sessionCount: records.count, latestActivity: records.compactMap { $0.lastActivity }.max())
+        let idx = SessionIndex(records: records)
+        cacheLock.lock()
+        cache[slot] = CachedIndex(folderId: folder.id, summary: summary, index: idx)
+        cacheLock.unlock()
+        return (summary, idx)
+    }
+
+    /// Re-reads the account's folder and replaces its cache.
+    @discardableResult
+    public func refresh(account slot: AccountSlot) throws -> SessionFolder {
+        let folder = try chosenFolder(for: slot)
+        return try buildIndex(for: slot, folder: folder).0
+    }
+
+    /// Chosen folder with its session count and latest activity, from the cache.
+    public func chosenSummary(for slot: AccountSlot) throws -> SessionFolder {
+        try index(for: slot).0
     }
 
     func item(_ r: SessionRecord, in idx: SessionIndex) -> SessionItem {
@@ -130,7 +160,7 @@ extension SessionService {
     /// The tree below a session (the session itself is not included).
     public func subSessions(of rootId: String, account: AccountSlot) throws -> [SessionNode] {
         let (_, idx) = try index(for: account)
-        guard idx.records[rootId] != nil else { throw MoveError.sessionNotFound(rootId) }
+        guard idx.records[rootId] != nil else { throw CopyError.sessionNotFound(rootId) }
         func build(_ id: String, _ seen: inout Set<String>) -> [SessionNode] {
             (idx.children[id] ?? []).compactMap { cid in
                 guard let r = idx.records[cid], seen.insert(cid).inserted else { return nil }
