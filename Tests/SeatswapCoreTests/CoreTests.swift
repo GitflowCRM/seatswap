@@ -557,6 +557,22 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(try? fx.fm.contentsOfDirectory(atPath: realProjects), realBefore)
     }
 
+    func testCreateReSignsAHardenedRuntimeHelper() throws {
+        // A release helper is signed with the hardened runtime. A copy made from it is re-signed ad hoc.
+        let hardened = fx.root.appendingPathComponent("hardened-helper")
+        try fx.fm.copyItem(at: fx.helper, to: hardened)
+        let r = AccountStore.run("/usr/bin/codesign", ["--force", "--options", "runtime", "-s", "-", hardened.path])
+        XCTAssertEqual(r.status, 0, r.output)
+        let store = AccountStore(locations: fx.locations, launcherHelper: hardened)
+        let a = try store.create(name: "Hardened", icon: nil, dataDir: fx.locations.appSupport.appendingPathComponent("Claude-hardened"))
+        let app = URL(fileURLWithPath: a.launcherPath!)
+        let v = AccountStore.run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app.path])
+        XCTAssertEqual(v.status, 0, v.output)
+        // The new bundle runs as a plain ad-hoc signed app: the runtime flag of the source is not carried over.
+        let d = AccountStore.run("/usr/bin/codesign", ["-dv", app.path])
+        XCTAssertTrue(d.output.contains("Signature=adhoc"), d.output)
+    }
+
     func messageOf(_ e: CopyError) -> String { e.localizedDescription }
 }
 

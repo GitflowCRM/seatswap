@@ -9,11 +9,7 @@ This is an independent tool. It is not made by or affiliated with Anthropic. It 
 1. Download the DMG from Releases.
 2. Open it and drag Seatswap to Applications.
 
-The app is not notarized, so macOS blocks the first open. Do one of these:
-
-- Right-click Seatswap, then choose Open.
-- Open System Settings, go to Privacy & Security, and choose Open Anyway.
-- Or run `xattr -dr com.apple.quarantine /Applications/Seatswap.app`.
+Releases are signed and notarized, so macOS opens them normally.
 
 ## Requirements
 
@@ -33,7 +29,9 @@ scripts/build-app.sh
 
 Then copy `build/Seatswap.app` to `/Applications`.
 
-To make a DMG, run `scripts/make-dmg.sh 0.1.0`. It writes `build/Seatswap-0.1.0.dmg` and prints its sha256.
+To make a DMG for your own use, run `scripts/make-dmg.sh 0.1.0 --adhoc`. It writes `build/Seatswap-0.1.0.dmg` and prints its sha256. This build is not notarized, so macOS blocks the first open. Right-click Seatswap and choose Open, or run `xattr -dr com.apple.quarantine /Applications/Seatswap.app`.
+
+A signed and notarized release needs `SEATSWAP_SIGN_IDENTITY` (a Developer ID Application identity) and `SEATSWAP_NOTARY_PROFILE` (a `notarytool` keychain profile). Set both and run `scripts/make-dmg.sh <version>`.
 
 ### Demo mode
 

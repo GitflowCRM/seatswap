@@ -1,9 +1,16 @@
 #!/bin/bash
 # Builds "Seatswap.app" into build/. Does not install it.
-# Usage: scripts/build-app.sh [version]   (a plain build without a version is 0.0.0)
+# Usage: scripts/build-app.sh [version] [--identity "<codesigning identity>"]
+#   A plain build without a version is 0.0.0. Without --identity the app is signed ad hoc,
+#   which is for local use only. With it the app is signed for release (hardened runtime, timestamp).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 VERSION="${1:-0.0.0}"
+IDENTITY=""
+if [ "${2:-}" = "--identity" ]; then
+  IDENTITY="${3:-}"
+  [ -n "$IDENTITY" ] || { echo "--identity needs a signing identity." >&2; exit 2; }
+fi
 
 swift build -c release
 BIN="$(swift build -c release --show-bin-path)/Seatswap"
@@ -34,6 +41,12 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-codesign --force --deep -s - "$APP"
+if [ -n "$IDENTITY" ]; then
+  # Inside out: the helper first, then the app. No --deep.
+  codesign --force --timestamp --options runtime --sign "$IDENTITY" "$APP/Contents/Helpers/seatswap-launcher"
+  codesign --force --timestamp --options runtime --sign "$IDENTITY" "$APP"
+else
+  codesign --force --deep -s - "$APP"
+fi
 codesign --verify --deep --strict --verbose=2 "$APP"
 echo "Built: $APP"
