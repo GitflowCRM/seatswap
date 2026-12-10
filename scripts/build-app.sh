@@ -1,27 +1,27 @@
 #!/bin/bash
-# Builds "Claude Accounts.app" into build/. Does not install it.
+# Builds "Seatswap.app" into build/. Does not install it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 swift build -c release
-BIN="$(swift build -c release --show-bin-path)/ClaudeAccounts"
-APP="build/Claude Accounts.app"
+BIN="$(swift build -c release --show-bin-path)/Seatswap"
+APP="build/Seatswap.app"
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN" "$APP/Contents/MacOS/ClaudeAccounts"
+cp "$BIN" "$APP/Contents/MacOS/Seatswap"
 mkdir -p "$APP/Contents/Helpers"
-cp "$(swift build -c release --show-bin-path)/claude-copy-launcher" "$APP/Contents/Helpers/claude-copy-launcher"
+cp "$(swift build -c release --show-bin-path)/seatswap-launcher" "$APP/Contents/Helpers/seatswap-launcher"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>Claude Accounts</string>
-  <key>CFBundleDisplayName</key><string>Claude Accounts</string>
-  <key>CFBundleIdentifier</key><string>local.claude-accounts</string>
-  <key>CFBundleExecutable</key><string>ClaudeAccounts</string>
+  <key>CFBundleName</key><string>Seatswap</string>
+  <key>CFBundleDisplayName</key><string>Seatswap</string>
+  <key>CFBundleIdentifier</key><string>local.seatswap</string>
+  <key>CFBundleExecutable</key><string>Seatswap</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>1.0</string>
   <key>CFBundleVersion</key><string>1</string>

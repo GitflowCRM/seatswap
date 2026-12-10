@@ -1,6 +1,6 @@
-# Claude Accounts
+# Seatswap
 
-A Mac app that runs the Claude desktop app on several accounts side by side, and copies Code sessions (with their sub sessions) between them.
+Seatswap is a Mac app that runs the Claude desktop app on several accounts side by side, and copies Code sessions (with their sub sessions) between them.
 
 This is an independent tool. It is not made by or affiliated with Anthropic. It reads Claude's local files, and their format may change with any Claude update.
 
@@ -16,7 +16,7 @@ This is an independent tool. It is not made by or affiliated with Anthropic. It 
 scripts/build-app.sh
 ```
 
-Then copy `build/Claude Accounts.app` to `/Applications`.
+Then copy `build/Seatswap.app` to `/Applications`.
 
 ## How it works
 
@@ -41,8 +41,8 @@ Then copy `build/Claude Accounts.app` to `/Applications`.
 
 ## Data the app keeps
 
-- `~/Library/Application Support/Claude Accounts/accounts.json`: the list of copies.
-- `~/Library/Application Support/Claude Accounts/copies.json`: the history of copied sessions.
+- `~/Library/Application Support/Seatswap/accounts.json`: the list of copies.
+- `~/Library/Application Support/Seatswap/copies.json`: the history of copied sessions.
 
 From each Claude copy's `config.json` the app reads only `lastKnownAccountUuid` and `lastActiveOrgUuid`. It never reads sign-in tokens.
 

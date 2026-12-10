@@ -1,5 +1,5 @@
 import AppKit
-import ClaudeAccountsCore
+import SeatswapCore
 
 struct LauncherError: LocalizedError {
     let errorDescription: String?

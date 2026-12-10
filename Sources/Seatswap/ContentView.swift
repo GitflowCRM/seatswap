@@ -1,5 +1,5 @@
 import SwiftUI
-import ClaudeAccountsCore
+import SeatswapCore
 
 enum Section: String, CaseIterable, Identifiable {
     case accounts = "Accounts"
@@ -31,7 +31,7 @@ struct ContentView: View {
                 try? await Task.sleep(for: .seconds(5))
             }
         }
-        .alert("Claude Accounts", isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } })) {
+        .alert("Seatswap", isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(model.message ?? "") }
     }

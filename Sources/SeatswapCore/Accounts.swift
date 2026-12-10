@@ -57,7 +57,11 @@ public struct Locations: Sendable {
 
     public var builtInDataDir: URL { appSupport.appendingPathComponent("Claude", isDirectory: true) }
     public var altDataDir: URL { appSupport.appendingPathComponent("Claude-alt", isDirectory: true) }
-    public var accountsFolder: URL { appSupport.appendingPathComponent("Claude Accounts", isDirectory: true) }
+    public var accountsFolder: URL { appSupport.appendingPathComponent("Seatswap", isDirectory: true) }
+    /// The app's folder under its former name.
+    public var formerAccountsFolder: URL {
+        appSupport.appendingPathComponent(["Claude", "Accounts"].joined(separator: " "), isDirectory: true)
+    }
     public var accountsFile: URL { accountsFolder.appendingPathComponent("accounts.json") }
     public var copiesFile: URL { accountsFolder.appendingPathComponent("copies.json") }
     public var claudeIcon: URL { claudeApp.appendingPathComponent("Contents/Resources/electron.icns") }
@@ -125,7 +129,7 @@ public enum CopyError: LocalizedError, Equatable {
         case .noApp(let name):
             return "\(name) has no app to change."
         case .helperMissing:
-            return "The launcher helper is missing from the Claude Accounts app."
+            return "The launcher helper is missing from the Seatswap app."
         case .claudeIconMissing:
             return "Claude's icon was not found. Choose an icon image."
         case .iconFailed(let why):

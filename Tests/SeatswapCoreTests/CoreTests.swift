@@ -1,6 +1,6 @@
 import XCTest
 import AppKit
-@testable import ClaudeAccountsCore
+@testable import SeatswapCore
 
 final class CoreTests: XCTestCase {
     var fx: Fixture!
@@ -218,6 +218,24 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(text.contains("\"iconPath\" : null"))
     }
 
+    func testFormerFolderIsMovedOnce() throws {
+        let old = fx.locations.formerAccountsFolder
+        try fx.fm.createDirectory(at: old, withIntermediateDirectories: true)
+        let saved = [Account(id: "claude", name: "Claude", dataDir: fx.locations.builtInDataDir.path),
+                     Account(id: "x", name: "X", dataDir: "/tmp/x-data")]
+        try JSONEncoder().encode(saved).write(to: old.appendingPathComponent("accounts.json"))
+        try Data("[]".utf8).write(to: old.appendingPathComponent("copies.json"))
+        let list = try fx.store().load()
+        XCTAssertEqual(list.map(\.name), ["Claude", "X"])  // read from the moved file, not re-created
+        XCTAssertFalse(fx.fm.fileExists(atPath: old.path))
+        XCTAssertEqual(fx.locations.accountsFolder.lastPathComponent, "Seatswap")
+        XCTAssertTrue(fx.fm.fileExists(atPath: fx.locations.copiesFile.path))
+        // A new folder that already exists is never overwritten by an old one.
+        try fx.fm.createDirectory(at: old, withIntermediateDirectories: true)
+        _ = try fx.store().load()
+        XCTAssertTrue(fx.fm.fileExists(atPath: old.path))
+    }
+
     func testUnreadableFileIsAnErrorNotAReset() throws {
         let store = fx.store()
         _ = try store.load()
@@ -242,7 +260,7 @@ final class CoreTests: XCTestCase {
         let p = try PropertyListSerialization.propertyList(from: data, format: nil) as! [String: Any]
         XCTAssertEqual(p["CFBundleName"] as? String, "Work Team")
         XCTAssertEqual(p["CFBundleDisplayName"] as? String, "Work Team")
-        XCTAssertEqual(p["CFBundleIdentifier"] as? String, "local.claude-copy.work-team")
+        XCTAssertEqual(p["CFBundleIdentifier"] as? String, "local.seatswap.copy.work-team")
         XCTAssertEqual(p["CFBundleExecutable"] as? String, "launcher")
         XCTAssertEqual(p["CFBundleIconFile"] as? String, "icon")
         XCTAssertEqual(p["LSMinimumSystemVersion"] as? String, "14.0")

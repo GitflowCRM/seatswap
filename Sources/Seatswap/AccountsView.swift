@@ -1,5 +1,5 @@
 import SwiftUI
-import ClaudeAccountsCore
+import SeatswapCore
 
 struct AccountsView: View {
     @Environment(AppModel.self) private var model

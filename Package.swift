@@ -2,16 +2,16 @@
 import PackageDescription
 
 let package = Package(
-    name: "ClaudeAccounts",
+    name: "Seatswap",
     platforms: [.macOS(.v14)],
     products: [
-        .library(name: "ClaudeAccountsCore", targets: ["ClaudeAccountsCore"]),
-        .executable(name: "ClaudeAccounts", targets: ["ClaudeAccounts"]),
+        .library(name: "SeatswapCore", targets: ["SeatswapCore"]),
+        .executable(name: "Seatswap", targets: ["Seatswap"]),
     ],
     targets: [
-        .target(name: "ClaudeAccountsCore"),
-        .executableTarget(name: "ClaudeAccounts", dependencies: ["ClaudeAccountsCore"]),
-        .executableTarget(name: "claude-copy-launcher", dependencies: ["ClaudeAccountsCore"], path: "Sources/ClaudeCopyLauncher"),
-        .testTarget(name: "ClaudeAccountsCoreTests", dependencies: ["ClaudeAccountsCore"]),
+        .target(name: "SeatswapCore"),
+        .executableTarget(name: "Seatswap", dependencies: ["SeatswapCore"]),
+        .executableTarget(name: "seatswap-launcher", dependencies: ["SeatswapCore"], path: "Sources/SeatswapLauncher"),
+        .testTarget(name: "SeatswapCoreTests", dependencies: ["SeatswapCore"]),
     ]
 )

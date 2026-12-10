@@ -1,6 +1,6 @@
 import SwiftUI
 import Observation
-import ClaudeAccountsCore
+import SeatswapCore
 
 @MainActor
 @Observable
@@ -21,7 +21,7 @@ final class AppModel {
     var message: String?
 
     init() {
-        let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/claude-copy-launcher")
+        let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/seatswap-launcher")
         store = AccountStore(locations: locations, launcherHelper: helper)
         service = SessionService(locations: locations)
     }

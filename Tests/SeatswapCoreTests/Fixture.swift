@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import ClaudeAccountsCore
+@testable import SeatswapCore
 
 final class Fixture {
     let root: URL
@@ -14,7 +14,7 @@ final class Fixture {
     let orgId = "org1"
 
     init() throws {
-        root = fm.temporaryDirectory.appendingPathComponent("claude-accounts-tests-\(UUID().uuidString)", isDirectory: true)
+        root = fm.temporaryDirectory.appendingPathComponent("seatswap-tests-\(UUID().uuidString)", isDirectory: true)
         apps = root.appendingPathComponent("Applications", isDirectory: true)
         let claudeApp = apps.appendingPathComponent("Claude.app", isDirectory: true)
         let support = root.appendingPathComponent("Support", isDirectory: true)

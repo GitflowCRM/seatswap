@@ -21,6 +21,7 @@ public final class AccountStore: @unchecked Sendable {
     /// Loads the list. With no accounts folder yet (first start) it creates the file.
     /// A missing or unreadable file after that is an error, never a silent reset.
     public func load() throws -> [Account] {
+        try migrateFormerFolder()
         let file = locations.accountsFile
         var isDir: ObjCBool = false
         if !fm.fileExists(atPath: locations.accountsFolder.path, isDirectory: &isDir) {
@@ -40,6 +41,14 @@ public final class AccountStore: @unchecked Sendable {
             throw CopyError.accountsFileUnreadable(file.path)
         }
         return [builtIn] + list.dropFirst()
+    }
+
+    /// Once: moves the folder from the app's former name to the current one.
+    func migrateFormerFolder() throws {
+        let old = locations.formerAccountsFolder, new = locations.accountsFolder
+        if !fm.fileExists(atPath: new.path), fm.fileExists(atPath: old.path) {
+            try fm.moveItem(at: old, to: new)
+        }
     }
 
     func save(_ list: [Account]) throws {
@@ -107,7 +116,7 @@ public final class AccountStore: @unchecked Sendable {
             try installIcon(icon, at: resources.appendingPathComponent("icon.icns"))
             let plist: [String: Any] = [
                 "CFBundleName": name, "CFBundleDisplayName": name,
-                "CFBundleIdentifier": "local.claude-copy.\(slug)",
+                "CFBundleIdentifier": "local.seatswap.copy.\(slug)",
                 "CFBundleExecutable": "launcher", "CFBundleIconFile": "icon",
                 "CFBundlePackageType": "APPL", "CFBundleVersion": "1", "CFBundleShortVersionString": "1.0",
                 "LSMinimumSystemVersion": "14.0", "NSHighResolutionCapable": true,

@@ -1,7 +1,7 @@
 import AppKit
-import ClaudeAccountsCore
+import SeatswapCore
 
-/// Runs inside every Claude copy app made by Claude Accounts.
+/// Runs inside every Claude copy app made by Seatswap.
 /// Brings the copy to the front if it is running, otherwise starts Claude on this app's data folder.
 
 func fail(_ message: String) -> Never {
