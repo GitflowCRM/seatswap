@@ -28,6 +28,16 @@ public struct CopyPlan: Sendable {
     public var subSessionCount: Int { sessions.count - 1 }
 }
 
+/// One copied session tree, as saved in copies.json.
+public struct CopyLogEntry: Codable, Equatable, Sendable {
+    public let sourceAccountId: String
+    public let sourceSessionId: String
+    public let targetAccountId: String
+    public let newRootSessionId: String
+    public let title: String
+    public let copiedAt: Date
+}
+
 public struct CopiedSession: Equatable, Sendable {
     public let oldId: String
     public let newId: String
@@ -71,6 +81,7 @@ extension SessionService {
 
     public func planCopy(rootId: String, from: Account, to: Account) throws -> CopyPlan {
         guard from != to else { throw CopyError.sameAccount }
+        _ = try readCopyLog()
         let (_, idx) = try index(for: from)
         let target = try index(for: to).0
         guard let root = idx.records[rootId] else { throw CopyError.sessionNotFound(rootId) }
@@ -157,7 +168,49 @@ extension SessionService {
         }
     }
 
+    // MARK: Copy history
+
+    static func logCoders() -> (JSONEncoder, JSONDecoder) {
+        let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601
+        e.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601
+        return (e, d)
+    }
+
+    /// A missing file is an empty log; an unreadable one is an error.
+    func readCopyLog() throws -> [CopyLogEntry] {
+        let file = locations.copiesFile
+        guard fm.fileExists(atPath: file.path) else { return [] }
+        guard let data = try? Data(contentsOf: file),
+              let list = try? Self.logCoders().1.decode([CopyLogEntry].self, from: data) else {
+            throw CopyError.copyHistoryUnreadable(file.path)
+        }
+        return list
+    }
+
+    func appendCopyLog(_ entry: CopyLogEntry) throws {
+        logLock.lock(); defer { logLock.unlock() }
+        var list = try readCopyLog()
+        list.append(entry)
+        try fm.createDirectory(at: locations.accountsFolder, withIntermediateDirectories: true)
+        try Self.logCoders().0.encode(list).write(to: locations.copiesFile, options: .atomic)
+    }
+
+    /// For each source root already copied from `from` to `to`, the latest copy whose new record still exists in the target.
+    public func earlierCopies(from: Account, to: Account) throws -> [String: CopyLogEntry] {
+        let entries = try readCopyLog().filter { $0.sourceAccountId == from.id && $0.targetAccountId == to.id }
+        if entries.isEmpty { return [:] }
+        let folder = try resolveFolder(for: to)
+        var out: [String: CopyLogEntry] = [:]
+        for e in entries.sorted(by: { $0.copiedAt < $1.copiedAt })
+        where fm.fileExists(atPath: folder.appendingPathComponent("\(e.newRootSessionId).json").path) {
+            out[e.sourceSessionId] = e
+        }
+        return out
+    }
+
     public func copy(_ plan: CopyPlan) throws -> [CopiedSession] {
+        _ = try readCopyLog()
         for s in plan.sessions {
             try checkNotRunning(s)
             let f = plan.targetFolder.appendingPathComponent("\(s.newId).json")
@@ -200,6 +253,8 @@ extension SessionService {
             for u in created.reversed() { try? fm.removeItem(at: u) }
             throw error
         }
+        try appendCopyLog(CopyLogEntry(sourceAccountId: plan.from.id, sourceSessionId: plan.rootId, targetAccountId: plan.to.id,
+                                       newRootSessionId: plan.sessions[0].newId, title: plan.rootTitle, copiedAt: now()))
         _ = try? refresh(account: plan.to)
         return plan.sessions.map {
             CopiedSession(oldId: $0.oldId, newId: $0.newId, title: $0.title, newParentId: $0.newParentId)

@@ -59,6 +59,7 @@ public struct Locations: Sendable {
     public var altDataDir: URL { appSupport.appendingPathComponent("Claude-alt", isDirectory: true) }
     public var accountsFolder: URL { appSupport.appendingPathComponent("Claude Accounts", isDirectory: true) }
     public var accountsFile: URL { accountsFolder.appendingPathComponent("accounts.json") }
+    public var copiesFile: URL { accountsFolder.appendingPathComponent("copies.json") }
     public var claudeIcon: URL { claudeApp.appendingPathComponent("Contents/Resources/electron.icns") }
 
     public func sessionsRoot(for account: Account) -> URL {
@@ -81,6 +82,7 @@ public enum CopyError: LocalizedError, Equatable {
     case notSignedIn(Account)
     case sameAccount
     case accountsFileUnreadable(String)
+    case copyHistoryUnreadable(String)
     case invalidName
     case nameTaken(String)
     case folderClash(String)
@@ -105,6 +107,8 @@ public enum CopyError: LocalizedError, Equatable {
             return "\(slot.name) is not signed in. Open it and sign in to Claude."
         case .accountsFileUnreadable(let path):
             return "The accounts list could not be read: \(path)"
+        case .copyHistoryUnreadable(let path):
+            return "The copy history could not be read: \(path)"
         case .invalidName:
             return "Enter a name without slashes or colons."
         case .nameTaken(let name):
@@ -152,6 +156,7 @@ public final class SessionService: @unchecked Sendable {
     let fm = FileManager.default
     struct CachedIndex { let summary: SessionFolder; let index: SessionIndex }
     let cacheLock = NSLock()
+    let logLock = NSLock()
     var cache: [String: CachedIndex] = [:]
 
     public init(locations: Locations = .live(), now: @escaping () -> Date = { Date() }) {

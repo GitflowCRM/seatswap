@@ -17,8 +17,9 @@ struct CopyView: View {
         model.accounts.first { $0.id == toId && $0.id != from.id } ?? model.accounts.first { $0.id != from.id } ?? from
     }
 
-    struct LoadKey: Hashable { let from: Account; let query: String; let page: Int; let rev: Int }
+    struct LoadKey: Hashable { let from: Account; let to: Account; let query: String; let page: Int; let rev: Int }
     @State private var loading = false
+    @State private var copied: [String: CopyLogEntry] = [:]
 
     var body: some View {
         VStack(spacing: 0) {
@@ -61,7 +62,7 @@ struct CopyView: View {
                 .disabled(!model.loading.isEmpty)
             }
         }
-        .task(id: LoadKey(from: from, query: query, page: page, rev: model.revision)) { await load() }
+        .task(id: LoadKey(from: from, to: to, query: query, page: page, rev: model.revision)) { await load() }
         .onChange(of: fromId) { page = 1 }
         .onChange(of: query) { page = 1 }
         .sheet(item: $moving) { item in
@@ -87,7 +88,7 @@ struct CopyView: View {
                                    description: Text(query.isEmpty ? "This account has no sessions." : "Nothing matches the search."))
         } else if let result {
             List(result.items) { item in
-                SessionRow(item: item, from: from) { moving = item }
+                SessionRow(item: item, from: from, copiedTo: copied[item.id].map { (to.name, $0.copiedAt) }) { moving = item }
             }
         } else {
             VStack { ProgressView("Loading sessions") }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -114,6 +115,8 @@ struct CopyView: View {
         do {
             let r = try await Task.detached { try service.listRootSessions(account: f, query: q, page: p, perPage: 20) }.value
             result = r; error = nil
+            let t = to
+            copied = (try? await Task.detached { try service.earlierCopies(from: f, to: t) }.value) ?? [:]
         } catch {
             result = nil; self.error = error.localizedDescription
         }
@@ -124,6 +127,7 @@ struct SessionRow: View {
     @Environment(AppModel.self) private var model
     let item: SessionItem
     let from: Account
+    let copiedTo: (String, Date)?
     let onCopy: () -> Void
     @State private var expanded = false
     @State private var children: [SessionNode]?
@@ -147,6 +151,10 @@ struct SessionRow: View {
                         if item.isArchived { Text("Archived") }
                     }
                     .font(.caption).foregroundStyle(.secondary)
+                    if let copiedTo {
+                        Text("Copied to \(copiedTo.0) on \(copiedTo.1.formatted(date: .abbreviated, time: .omitted))")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 Spacer()
                 Button("Copy…", action: onCopy)
@@ -199,6 +207,7 @@ struct CopySheet: View {
     @State private var phase: Phase = .confirm
     @State private var confirmRestart = false
     @State private var restarting = false
+    @State private var earlier: CopyLogEntry?
 
     var title: String { item.title.isEmpty ? "Untitled session" : item.title }
 
@@ -207,11 +216,15 @@ struct CopySheet: View {
             switch phase {
             case .confirm, .working:
                 let subs = item.subSessionCount == 1 ? "1 sub session" : "\(item.subSessionCount) sub sessions"
+                if let earlier {
+                    Label("'\(title)' was already copied to \(to.name) on \(earlier.copiedAt.formatted(date: .abbreviated, time: .omitted)). Copying again makes a second copy; the earlier copy stays.",
+                          systemImage: "exclamationmark.triangle")
+                }
                 Text("Copy '\(title)' and \(subs) to \(to.name)? The original stays in \(from.name).")
                 HStack {
                     Spacer()
                     Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).disabled(phase == .working)
-                    Button("Copy") { run() }.keyboardShortcut(.defaultAction).disabled(phase == .working)
+                    Button(earlier == nil ? "Copy" : "Copy again") { run() }.keyboardShortcut(.defaultAction).disabled(phase == .working)
                 }
                 if phase == .working { ProgressView().controlSize(.small) }
             case .done:
@@ -232,6 +245,12 @@ struct CopySheet: View {
         }
         .padding(20)
         .frame(width: 420)
+        .task {
+            let service = model.service, f = from, t = to, id = item.id
+            do {
+                earlier = try await Task.detached { try service.earlierCopies(from: f, to: t)[id] }.value
+            } catch { phase = .failed(error.localizedDescription) }
+        }
         .confirmationDialog("This closes all of \(to.name)'s Claude windows. Running sessions stop.",
                             isPresented: $confirmRestart, titleVisibility: .visible) {
             Button("Restart", role: .destructive) {

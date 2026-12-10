@@ -128,7 +128,7 @@ final class CoreTests: XCTestCase {
         // Originals byte-identical, nothing else touched
         let after = try fx.snapshot()
         for (path, data) in before { XCTAssertEqual(after[path], data, path) }
-        XCTAssertEqual(after.count, before.count + 4 + 4 + 2 + 2)  // 4 records, 4 transcripts, 2 folders x 2 files
+        XCTAssertEqual(after.count, before.count + 4 + 4 + 2 + 2 + 1)  // 4 records, 4 transcripts, 2 folders x 2 files, copies.json
 
         // Target lists it as one root with 3 sub sessions
         let page = try s.listRootSessions(account: fx.two, query: "", page: 1, perPage: 10)
@@ -394,4 +394,44 @@ final class CoreTests: XCTestCase {
             XCTAssertEqual($0 as? CopyError, .transcriptAmbiguous(title: "Tie"))
         }
     }
+
+    func testCopyLogWarnsAndClears() throws {
+        let s = fx.service()
+        let a = try fx.add(fx.one, title: "Logged", activity: 1)
+        XCTAssertTrue(try s.earlierCopies(from: fx.one, to: fx.two).isEmpty)  // missing file = empty log
+        let moved = try s.copy(try s.planCopy(rootId: a.local, from: fx.one, to: fx.two))
+        let log = try JSONDecoder.iso.decode([CopyLogEntry].self, from: Data(contentsOf: fx.locations.copiesFile))
+        XCTAssertEqual(log.count, 1)
+        XCTAssertEqual(log[0].sourceAccountId, "claude"); XCTAssertEqual(log[0].targetAccountId, "two")
+        XCTAssertEqual(log[0].sourceSessionId, a.local); XCTAssertEqual(log[0].newRootSessionId, moved[0].newId)
+        XCTAssertEqual(log[0].title, "Logged")
+        // Second copy: the warning state is there.
+        let earlier = try s.earlierCopies(from: fx.one, to: fx.two)
+        XCTAssertEqual(earlier[a.local]?.newRootSessionId, moved[0].newId)
+        XCTAssertTrue(try s.earlierCopies(from: fx.two, to: fx.one).isEmpty)
+        // Copying again appends a second entry.
+        _ = try s.copy(try s.planCopy(rootId: a.local, from: fx.one, to: fx.two))
+        XCTAssertEqual(try JSONDecoder.iso.decode([CopyLogEntry].self, from: Data(contentsOf: fx.locations.copiesFile)).count, 2)
+        // Delete every copied record from the target: the warning is gone.
+        for f in try fx.fm.contentsOfDirectory(at: fx.folderURL(fx.two), includingPropertiesForKeys: nil) { try fx.fm.removeItem(at: f) }
+        XCTAssertTrue(try s.earlierCopies(from: fx.one, to: fx.two).isEmpty)
+    }
+
+    func testUnreadableCopyLogRefusesCopy() throws {
+        let s = fx.service()
+        let a = try fx.add(fx.one, title: "X", activity: 1)
+        try fx.fm.createDirectory(at: fx.locations.accountsFolder, withIntermediateDirectories: true)
+        try Data("garbage".utf8).write(to: fx.locations.copiesFile)
+        let before = try fx.snapshot()
+        let expected = CopyError.copyHistoryUnreadable(fx.locations.copiesFile.path)
+        XCTAssertThrowsError(try s.planCopy(rootId: a.local, from: fx.one, to: fx.two)) { XCTAssertEqual($0 as? CopyError, expected) }
+        XCTAssertEqual(messageOf(expected), "The copy history could not be read: \(fx.locations.copiesFile.path)")
+        XCTAssertEqual(try fx.snapshot(), before)
+    }
+
+    func messageOf(_ e: CopyError) -> String { e.localizedDescription }
+}
+
+extension JSONDecoder {
+    static var iso: JSONDecoder { let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601; return d }
 }
