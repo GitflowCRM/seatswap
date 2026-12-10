@@ -64,7 +64,7 @@ extension SessionService {
     public func planCopy(rootId: String, from: AccountSlot, to: AccountSlot) throws -> CopyPlan {
         guard from != to else { throw CopyError.sameAccount }
         let (_, idx) = try index(for: from)
-        let target = try chosenFolder(for: to)
+        let target = try index(for: to).0
         guard let root = idx.records[rootId] else { throw CopyError.sessionNotFound(rootId) }
         let ids = [rootId] + idx.descendants(of: rootId)
 

@@ -29,6 +29,14 @@ struct CopyView: View {
                     .frame(maxWidth: 260)
             }
             .padding(12)
+            if model.notSignedIn(from.other) {
+                HStack {
+                    Text("\(from.other.name) is not signed in. Open it and sign in to Claude.")
+                    Spacer()
+                    Button("Open") { model.open(from.other) }
+                }
+                .padding(.horizontal, 12).padding(.bottom, 8)
+            }
             Divider()
             content
             Divider()
@@ -54,7 +62,15 @@ struct CopyView: View {
     }
 
     @ViewBuilder var content: some View {
-        if let error {
+        if model.notSignedIn(from) {
+            ContentUnavailableView {
+                Label("\(from.name) is not signed in", systemImage: "person.crop.circle.badge.exclamationmark")
+            } description: {
+                Text("\(from.name) is not signed in. Open it and sign in to Claude.")
+            } actions: {
+                Button("Open") { model.open(from) }
+            }
+        } else if let error {
             ContentUnavailableView {
                 Label("Cannot list sessions", systemImage: "exclamationmark.triangle")
             } description: { Text(error) }

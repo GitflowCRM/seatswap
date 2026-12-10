@@ -5,8 +5,6 @@ import XCTest
 final class Fixture {
     let root: URL
     let locations: Locations
-    let defaults: UserDefaults
-    let suite: String
     let fm = FileManager.default
     let accountId = "acc1"
     let orgId = "org1"
@@ -16,11 +14,10 @@ final class Fixture {
         locations = Locations(claudeSupport: root.appendingPathComponent("Claude"),
                               altSupport: root.appendingPathComponent("Claude-alt"),
                               projectsRoot: root.appendingPathComponent("projects"))
-        suite = "test.claude-accounts.\(UUID().uuidString)"
-        defaults = UserDefaults(suiteName: suite)!
         try fm.createDirectory(at: locations.projectsRoot, withIntermediateDirectories: true)
         for slot in AccountSlot.allCases {
             try fm.createDirectory(at: folderURL(slot), withIntermediateDirectories: true)
+            try writeConfig(slot, account: accountId, org: orgId)
         }
     }
 
@@ -29,13 +26,16 @@ final class Fixture {
     }
 
     func service(now: Date = Date()) -> SessionService {
-        SessionService(locations: locations, defaults: defaults, now: { now })
+        SessionService(locations: locations, now: { now })
     }
 
-    func chooseBoth(_ s: SessionService) {
-        for slot in AccountSlot.allCases {
-            s.chooseFolder(SessionFolder(accountId: accountId, orgId: orgId, url: folderURL(slot), sessionCount: 0, latestActivity: nil), for: slot)
-        }
+    /// Writes the account's config.json, with an unrelated secret key that must never be needed.
+    func writeConfig(_ slot: AccountSlot, account: String?, org: String?) throws {
+        var obj: [String: Any] = ["oauth:tokenCache": "SECRET"]
+        if let account { obj["lastKnownAccountUuid"] = account }
+        if let org { obj["lastActiveOrgUuid"] = org }
+        try fm.createDirectory(at: locations.dataDir(for: slot), withIntermediateDirectories: true)
+        try JSONSerialization.data(withJSONObject: obj).write(to: locations.dataDir(for: slot).appendingPathComponent("config.json"))
     }
 
     @discardableResult
@@ -81,7 +81,6 @@ final class Fixture {
 
     func cleanup() {
         try? fm.removeItem(at: root)
-        defaults.removePersistentDomain(forName: suite)
     }
 
     func readRecord(_ slot: AccountSlot, _ id: String) throws -> [String: Any] {

@@ -96,38 +96,43 @@ extension SessionService {
         return out
     }
 
-    /// The cached index of the account's chosen folder; built once, then answered from memory.
+    /// The cached index of the account's folder; built once, then answered from memory.
     func index(for slot: AccountSlot) throws -> (SessionFolder, SessionIndex) {
-        let folder = try chosenFolder(for: slot)
         cacheLock.lock()
-        if let c = cache[slot], c.folderId == folder.id {
+        if let c = cache[slot] {
             cacheLock.unlock()
             return (c.summary, c.index)
         }
         cacheLock.unlock()
-        return try buildIndex(for: slot, folder: folder)
+        return try buildIndex(for: slot)
     }
 
-    func buildIndex(for slot: AccountSlot, folder: SessionFolder) throws -> (SessionFolder, SessionIndex) {
-        let records = loadRecords(in: folder.url)
-        let summary = SessionFolder(accountId: folder.accountId, orgId: folder.orgId, url: folder.url,
-                                    sessionCount: records.count, latestActivity: records.compactMap { $0.lastActivity }.max())
+    /// Resolves the sign-in again and reads the folder.
+    func buildIndex(for slot: AccountSlot) throws -> (SessionFolder, SessionIndex) {
+        let url: URL
+        do { url = try resolveFolder(for: slot) } catch {
+            cacheLock.lock(); cache[slot] = nil; cacheLock.unlock()
+            throw error
+        }
+        let records = loadRecords(in: url)
+        let summary = SessionFolder(accountId: url.deletingLastPathComponent().lastPathComponent,
+                                    orgId: url.lastPathComponent, url: url, sessionCount: records.count,
+                                    latestActivity: records.compactMap { $0.lastActivity }.max())
         let idx = SessionIndex(records: records)
         cacheLock.lock()
-        cache[slot] = CachedIndex(folderId: folder.id, summary: summary, index: idx)
+        cache[slot] = CachedIndex(summary: summary, index: idx)
         cacheLock.unlock()
         return (summary, idx)
     }
 
-    /// Re-reads the account's folder and replaces its cache.
+    /// Re-reads the sign-in and the account's folder, and replaces its cache.
     @discardableResult
     public func refresh(account slot: AccountSlot) throws -> SessionFolder {
-        let folder = try chosenFolder(for: slot)
-        return try buildIndex(for: slot, folder: folder).0
+        try buildIndex(for: slot).0
     }
 
-    /// Chosen folder with its session count and latest activity, from the cache.
-    public func chosenSummary(for slot: AccountSlot) throws -> SessionFolder {
+    /// The account's folder with its session count and latest activity, from the cache.
+    public func summary(for slot: AccountSlot) throws -> SessionFolder {
         try index(for: slot).0
     }
 

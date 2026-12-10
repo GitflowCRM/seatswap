@@ -7,19 +7,57 @@ final class CoreTests: XCTestCase {
     override func setUpWithError() throws { fx = try Fixture() }
     override func tearDown() { fx.cleanup() }
 
-    func testUnchosenFolderError() throws {
+    func testFolderResolvedFromConfig() throws {
         let s = fx.service()
-        XCTAssertThrowsError(try s.listRootSessions(account: .one, query: "", page: 1, perPage: 10)) {
-            XCTAssertEqual($0 as? CopyError, .sessionFolderNotChosen(.one))
+        try fx.add(.one, title: "A", activity: 1)
+        let f = try s.summary(for: .one)
+        XCTAssertEqual(f.id, "acc1/org1")
+        XCTAssertEqual(f.sessionCount, 1)
+        XCTAssertEqual(try s.listRootSessions(account: .one, query: "", page: 1, perPage: 10).total, 1)
+    }
+
+    func testNotSignedInCases() throws {
+        let s = fx.service()
+        let expected = "Account 1 is not signed in. Open it and sign in to Claude."
+        // missing key
+        try fx.writeConfig(.one, account: "acc1", org: nil)
+        XCTAssertThrowsError(try s.refresh(account: .one)) {
+            XCTAssertEqual($0 as? CopyError, .notSignedIn(.one)); XCTAssertEqual($0.localizedDescription, expected)
         }
-        XCTAssertEqual(s.foundFolders(for: .one).count, 0)
-        let root = try fx.add(.one, title: "A", activity: 1)
-        XCTAssertEqual(s.foundFolders(for: .one).map(\.id), ["acc1/org1"])
-        XCTAssertThrowsError(try s.planCopy(rootId: root.local, from: .one, to: .two))
+        // folder does not exist
+        try fx.writeConfig(.one, account: "acc1", org: "nope")
+        XCTAssertThrowsError(try s.refresh(account: .one)) { XCTAssertEqual($0 as? CopyError, .notSignedIn(.one)) }
+        // missing file
+        try fx.fm.removeItem(at: fx.locations.dataDir(for: .one).appendingPathComponent("config.json"))
+        XCTAssertThrowsError(try s.listRootSessions(account: .one, query: "", page: 1, perPage: 10)) {
+            XCTAssertEqual($0 as? CopyError, .notSignedIn(.one))
+        }
+        // a copy refuses on an unresolved source or target
+        let a = try fx.add(.two, title: "A", activity: 1)
+        XCTAssertThrowsError(try s.planCopy(rootId: a.local, from: .two, to: .one)) {
+            XCTAssertEqual($0 as? CopyError, .notSignedIn(.one))
+        }
+        XCTAssertThrowsError(try s.planCopy(rootId: a.local, from: .one, to: .two)) {
+            XCTAssertEqual($0 as? CopyError, .notSignedIn(.one))
+        }
+    }
+
+    func testConfigChangePickedUpOnRefresh() throws {
+        let s = fx.service()
+        try fx.add(.one, title: "In first", activity: 1)
+        XCTAssertEqual(try s.summary(for: .one).id, "acc1/org1")
+        let other = fx.locations.sessionsRoot(for: .one).appendingPathComponent("acc2/org2", isDirectory: true)
+        try fx.fm.createDirectory(at: other, withIntermediateDirectories: true)
+        try Data(try JSONSerialization.data(withJSONObject: ["sessionId": "local_z", "title": "Second", "cwd": "/z", "lastActivityAt": 5]))
+            .write(to: other.appendingPathComponent("local_z.json"))
+        try fx.writeConfig(.one, account: "acc2", org: "org2")
+        XCTAssertEqual(try s.summary(for: .one).id, "acc1/org1")  // cached until refresh
+        XCTAssertEqual(try s.refresh(account: .one).id, "acc2/org2")
+        XCTAssertEqual(try s.listRootSessions(account: .one, query: "", page: 1, perPage: 10).items.map(\.title), ["Second"])
     }
 
     func testListingPagingSearchRootsOnly() throws {
-        let s = fx.service(); fx.chooseBoth(s)
+        let s = fx.service();
         var parentId = ""
         for i in 1...25 {
             let r = try fx.add(.one, title: "Session \(i)", cwd: i % 2 == 0 ? "/a/Alpha" : "/a/beta", activity: Double(i * 1000))
@@ -43,7 +81,7 @@ final class CoreTests: XCTestCase {
     }
 
     func testCopyParentChildrenGrandchild() throws {
-        let s = fx.service(); fx.chooseBoth(s)
+        let s = fx.service();
         let p = try fx.add(.one, title: "Parent", activity: 1000, folder: true)
         let c1 = try fx.add(.one, title: "Child 1", parent: p.local, activity: 2000)
         let c2 = try fx.add(.one, title: "Child 2", parent: p.local, activity: 3000, folder: true)
@@ -98,7 +136,7 @@ final class CoreTests: XCTestCase {
     }
 
     func testUnknownFieldsSurvive() throws {
-        let s = fx.service(); fx.chooseBoth(s)
+        let s = fx.service();
         let a = try fx.add(.one, title: "X", activity: 1, extra: ["futureField": ["a": [1, "two", ["three": 3.5]], "ok": false], "forkedFromSessionId": "nothing"])
         let moved = try s.copy(try s.planCopy(rootId: a.local, from: .one, to: .two))
         let rec = try fx.readRecord(.two, moved[0].newId)
@@ -111,7 +149,7 @@ final class CoreTests: XCTestCase {
     }
 
     func testRunningSessionRefused() throws {
-        let s = fx.service(); fx.chooseBoth(s)
+        let s = fx.service();
         let p = try fx.add(.one, title: "Parent", activity: 1)
         let c = try fx.add(.one, title: "Busy child", parent: p.local, activity: 2, transcriptAge: 10)
         _ = c
@@ -124,7 +162,7 @@ final class CoreTests: XCTestCase {
     }
 
     func testExistingTargetRefused() throws {
-        let s = fx.service(); fx.chooseBoth(s)
+        let s = fx.service();
         let a = try fx.add(.one, title: "A", activity: 1)
         let plan = try s.planCopy(rootId: a.local, from: .one, to: .two)
         let clash = fx.folderURL(.two).appendingPathComponent("\(plan.sessions[0].newId).json")
@@ -137,7 +175,7 @@ final class CoreTests: XCTestCase {
     }
 
     func testSameAccountAndMissingTranscript() throws {
-        let s = fx.service(); fx.chooseBoth(s)
+        let s = fx.service();
         let a = try fx.add(.one, title: "A", activity: 1)
         XCTAssertThrowsError(try s.planCopy(rootId: a.local, from: .one, to: .one)) {
             XCTAssertEqual($0 as? CopyError, .sameAccount)
@@ -158,7 +196,7 @@ final class CoreTests: XCTestCase {
     }
 
     func testCachedIndexAnswersWithoutDisk() throws {
-        let s = fx.service(); fx.chooseBoth(s)
+        let s = fx.service();
         for i in 1...30 { try fx.add(.one, title: i % 2 == 0 ? "Even \(i)" : "Odd \(i)", activity: Double(i)) }
         XCTAssertEqual(try s.listRootSessions(account: .one, query: "", page: 1, perPage: 10).total, 30)
         // Remove every record from disk; the cache still answers.
@@ -178,13 +216,11 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(try s.listRootSessions(account: .one, query: "", page: 1, perPage: 10).items.map(\.title), ["Fresh"])
     }
 
-    func testCopyRefreshesTargetCacheAndFoldersHideEmpty() throws {
-        let s = fx.service(); fx.chooseBoth(s)
-        XCTAssertEqual(s.foundFolders(for: .two).count, 0)  // empty folder hidden
+    func testCopyRefreshesTargetCache() throws {
+        let s = fx.service();
         let a = try fx.add(.one, title: "A", activity: 1)
         XCTAssertEqual(try s.listRootSessions(account: .two, query: "", page: 1, perPage: 10).total, 0)
         _ = try s.copy(try s.planCopy(rootId: a.local, from: .one, to: .two))
         XCTAssertEqual(try s.listRootSessions(account: .two, query: "", page: 1, perPage: 10).total, 1)
-        XCTAssertEqual(s.foundFolders(for: .two).count, 1)
     }
 }

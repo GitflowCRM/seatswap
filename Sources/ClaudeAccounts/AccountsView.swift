@@ -30,12 +30,10 @@ struct AccountRow: View {
     @Environment(AppModel.self) private var model
     let slot: AccountSlot
     @State private var confirmRestart = false
-    @State private var changing = false
     @State private var busy = false
 
     var body: some View {
         let running = model.isRunning(slot)
-        let chosen = model.chosen[slot]
         GroupBox {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
@@ -51,21 +49,19 @@ struct AccountRow: View {
                     }
                 }
                 Divider()
-                if model.loading.contains(slot) && chosen == nil {
-                    HStack { ProgressView().controlSize(.small); Text("Loading sessions") }
-                } else if let chosen, !changing {
+                if let folder = model.folders[slot] {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Session folder").font(.caption).foregroundStyle(.secondary)
-                            Text(chosen.id).font(.callout.monospaced()).textSelection(.enabled)
-                            Text(summary(chosen)).font(.caption).foregroundStyle(.secondary)
+                            Text("Signed in · \(folder.sessionCount) sessions")
+                            Text(folder.id).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
                         }
                         Spacer()
                         if model.loading.contains(slot) { ProgressView().controlSize(.small) }
-                        Button("Change") { changing = true }
                     }
+                } else if model.notSignedIn(slot) {
+                    Text("\(slot.name) is not signed in. Open it and sign in to Claude.").foregroundStyle(.secondary)
                 } else {
-                    FolderPicker(slot: slot, onDone: { changing = false })
+                    HStack { ProgressView().controlSize(.small); Text("Loading sessions") }
                 }
             }
             .padding(6)
@@ -77,43 +73,6 @@ struct AccountRow: View {
                 Task { await model.restart(slot); busy = false }
             }
             Button("Cancel", role: .cancel) {}
-        }
-    }
-
-    func summary(_ f: SessionFolder) -> String {
-        let latest = f.latestActivity.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "no activity"
-        return "\(f.sessionCount) sessions, latest \(latest)"
-    }
-}
-
-struct FolderPicker: View {
-    @Environment(AppModel.self) private var model
-    let slot: AccountSlot
-    let onDone: () -> Void
-
-    var body: some View {
-        let folders = model.found[slot] ?? []
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Choose which sign-in this account uses").font(.headline)
-            if folders.isEmpty && !model.loading.contains(slot) {
-                Text("No session folders were found for \(slot.name). Open it and sign in first.")
-                    .foregroundStyle(.secondary)
-            }
-            ForEach(folders) { f in
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(f.id).font(.callout.monospaced())
-                        let latest = f.latestActivity.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "no activity"
-                        Text("\(f.sessionCount) sessions, latest \(latest)").font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button("Use this") { Task { await model.choose(f, for: slot); onDone() } }
-                }
-                Divider()
-            }
-            if model.chosen[slot] != nil {
-                Button("Cancel", action: onDone)
-            }
         }
     }
 }
