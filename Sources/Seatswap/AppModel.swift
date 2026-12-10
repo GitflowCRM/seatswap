@@ -8,7 +8,15 @@ final class AppModel {
     let locations: Locations
     /// Set by `--demo <folder>`: everything lives in that folder and nothing real is started or read.
     let demoRoot: URL?
+    /// Set by `--demo-screen <name>` (demo mode only): which screen to open for screenshots.
+    let demoScreen: String?
     private var demoStateReported = false
+    static let demoScreens = ["accounts", "copy", "progress", "new"]
+
+    static func stop(_ message: String) -> Never {
+        FileHandle.standardError.write(Data((message + "\n").utf8))
+        exit(2)
+    }
     let store: AccountStore
     let service: SessionService
     var accounts: [Account]
@@ -26,12 +34,21 @@ final class AppModel {
     init() {
         let args = CommandLine.arguments
         if let i = args.firstIndex(of: "--demo") {
-            guard i + 1 < args.count else { fatalError("--demo needs a folder.") }
+            guard i + 1 < args.count else { Self.stop("--demo needs a folder.") }
             demoRoot = URL(fileURLWithPath: args[i + 1], isDirectory: true)
             locations = Demo.locations(root: demoRoot!)
         } else {
             demoRoot = nil
             locations = .live()
+        }
+        if let j = args.firstIndex(of: "--demo-screen") {
+            guard demoRoot != nil else { Self.stop("--demo-screen needs --demo.") }
+            guard j + 1 < args.count, Self.demoScreens.contains(args[j + 1]) else {
+                Self.stop("--demo-screen needs one of: \(Self.demoScreens.joined(separator: ", ")).")
+            }
+            demoScreen = args[j + 1]
+        } else {
+            demoScreen = nil
         }
         accounts = [Account(id: Account.builtInId, name: "Claude", dataDir: locations.builtInDataDir.path)]
         let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/seatswap-launcher")

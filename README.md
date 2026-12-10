@@ -44,6 +44,8 @@ swift run seatswap-demo-data /tmp/seatswap-demo
 open build/Seatswap.app --args --demo /tmp/seatswap-demo
 ```
 
+To open one screen straight away, add `--demo-screen accounts`, `copy`, `progress` or `new`. `scripts/screenshots.sh <out dir>` uses these to take the four screenshots below.
+
 The folder must be new or empty. Which accounts show as running comes from `demo-state.json` in that folder.
 
 ## How it works

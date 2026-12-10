@@ -1,4 +1,7 @@
 import Foundation
+import AppKit
+import ImageIO
+import UniformTypeIdentifiers
 
 /// Demo mode: every folder the app uses lives inside one folder, and nothing real is read.
 public enum Demo {
@@ -126,5 +129,27 @@ public enum Demo {
         listEnc.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         try listEnc.encode(accounts).write(to: loc.accountsFile)
         try JSONSerialization.data(withJSONObject: ["running": ["claude", "work"]]).write(to: stateFile(root))
+        try writePlaceholderIcon(to: root.appendingPathComponent("placeholder-icon.png"))
+    }
+
+    /// A plain rounded square in the system accent colour. No Claude or Anthropic artwork.
+    static func writePlaceholderIcon(to url: URL) throws {
+        let size = 512
+        guard let ctx = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            throw CopyError.iconFailed("no drawing context")
+        }
+        let accent = NSColor.controlAccentColor.usingColorSpace(.sRGB) ?? NSColor.systemBlue
+        ctx.setFillColor(accent.cgColor)
+        let rect = CGRect(x: 32, y: 32, width: size - 64, height: size - 64)
+        ctx.addPath(CGPath(roundedRect: rect, cornerWidth: 110, cornerHeight: 110, transform: nil))
+        ctx.fillPath()
+        guard let image = ctx.makeImage(),
+              let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
+            throw CopyError.iconFailed("no image")
+        }
+        CGImageDestinationAddImage(dest, image, nil)
+        guard CGImageDestinationFinalize(dest) else { throw CopyError.iconFailed("could not write the image") }
     }
 }

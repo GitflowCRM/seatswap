@@ -10,6 +10,7 @@ struct CopyView: View {
     @State private var result: SessionPage?
     @State private var error: String?
     @State private var moving: SessionItem?
+    @State private var demoSheetShown = false
     private let perPage = 20
 
     var from: Account { model.accounts.first { $0.id == fromId } ?? model.accounts[0] }
@@ -115,6 +116,11 @@ struct CopyView: View {
         do {
             let r = try await Task.detached { try service.listRootSessions(account: f, query: q, page: p, perPage: 20) }.value
             result = r; error = nil
+            if model.demoScreen == "progress", moving == nil, !demoSheetShown,
+               let item = r.items.first(where: { $0.title == "Refactor billing module" }) {
+                demoSheetShown = true
+                moving = item
+            }
             let t = to
             copied = (try? await Task.detached { try service.earlierCopies(from: f, to: t) }.value) ?? [:]
         } catch {
@@ -130,6 +136,7 @@ struct SessionRow: View {
     let copiedTo: (String, Date)?
     let onCopy: () -> Void
     @State private var expanded = false
+    var autoExpand: Bool { (model.demoScreen == "copy" || model.demoScreen == "progress") && item.title == "Refactor billing module" }
     @State private var children: [SessionNode]?
 
     var body: some View {
@@ -164,6 +171,7 @@ struct SessionRow: View {
             }
         }
         .padding(.vertical, 4)
+        .onAppear { if autoExpand, !expanded { expanded = true; loadChildren() } }
     }
 
     func loadChildren() {
@@ -261,7 +269,12 @@ struct CopySheet: View {
             let service = model.service, f = from, t = to, id = item.id
             do {
                 earlier = try await Task.detached { try service.earlierCopies(from: f, to: t)[id] }.value
-            } catch { phase = .failed(error.localizedDescription) }
+            } catch { phase = .failed(error.localizedDescription); return }
+            if model.demoScreen == "progress" {
+                // A fixed state for screenshots. Nothing is copied.
+                progress = CopyProgress(sessionIndex: 3, sessionCount: 5, bytesDone: 21_000_000, bytesTotal: 50_000_000)
+                phase = .working
+            }
         }
         .confirmationDialog("This closes all of \(to.name)'s Claude windows. Running sessions stop.",
                             isPresented: $confirmRestart, titleVisibility: .visible) {

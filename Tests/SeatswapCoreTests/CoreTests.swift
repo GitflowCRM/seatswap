@@ -530,6 +530,8 @@ final class CoreTests: XCTestCase {
         let realBefore = try? fx.fm.contentsOfDirectory(atPath: realProjects)
 
         try Demo.generate(into: root)
+        let icon = try Data(contentsOf: root.appendingPathComponent("placeholder-icon.png"))
+        XCTAssertEqual(icon.prefix(4), Data([0x89, 0x50, 0x4E, 0x47]))  // a PNG
         XCTAssertThrowsError(try Demo.generate(into: root))  // not empty
         XCTAssertEqual(try Demo.runningAccountIds(root: root), ["claude", "work"])
 

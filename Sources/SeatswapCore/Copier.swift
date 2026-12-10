@@ -44,6 +44,11 @@ public struct CopyProgress: Equatable, Sendable {
     public let sessionCount: Int
     public let bytesDone: Int64
     public let bytesTotal: Int64
+
+    public init(sessionIndex: Int, sessionCount: Int, bytesDone: Int64, bytesTotal: Int64) {
+        self.sessionIndex = sessionIndex; self.sessionCount = sessionCount
+        self.bytesDone = bytesDone; self.bytesTotal = bytesTotal
+    }
 }
 
 public struct CopiedSession: Equatable, Sendable {

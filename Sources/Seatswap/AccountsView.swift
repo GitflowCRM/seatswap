@@ -29,6 +29,7 @@ struct AccountsView: View {
             }
         }
         .sheet(isPresented: $creating) { NewClaudeSheet() }
+        .task { if model.demoScreen == "new" { creating = true } }
     }
 }
 
@@ -156,6 +157,9 @@ struct NewClaudeSheet: View {
             TextField("Name", text: $name).textFieldStyle(.roundedBorder)
             HStack {
                 Text("Icon").frame(width: 80, alignment: .leading)
+                if let icon, let image = NSImage(contentsOf: icon) {
+                    Image(nsImage: image).resizable().frame(width: 24, height: 24)
+                }
                 Text(icon?.lastPathComponent ?? "Claude's icon").foregroundStyle(.secondary)
                 Spacer()
                 Button("Choose…") { icon = Launcher.pickFile(types: ["png", "jpg", "jpeg", "icns"]) ?? icon }
@@ -177,6 +181,12 @@ struct NewClaudeSheet: View {
             }
         }
         .padding(20).frame(width: 480)
+        .onAppear {
+            if model.demoScreen == "new", let root = model.demoRoot {
+                name = "Client projects 2"
+                icon = root.appendingPathComponent("placeholder-icon.png")
+            }
+        }
     }
 
     func create() {

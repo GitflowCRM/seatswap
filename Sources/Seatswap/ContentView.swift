@@ -13,6 +13,13 @@ struct ContentView: View {
     @State private var selection: Section? = .accounts
 
     var body: some View {
+        mainView
+            .onAppear {
+                if model.demoScreen == "copy" || model.demoScreen == "progress" { selection = .copy }
+            }
+    }
+
+    var mainView: some View {
         NavigationSplitView {
             List(Section.allCases, selection: $selection) { s in
                 Label(s.rawValue, systemImage: s.symbol).tag(s)
