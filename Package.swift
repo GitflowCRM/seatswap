@@ -12,6 +12,7 @@ let package = Package(
         .target(name: "SeatswapCore"),
         .executableTarget(name: "Seatswap", dependencies: ["SeatswapCore"]),
         .executableTarget(name: "seatswap-launcher", dependencies: ["SeatswapCore"], path: "Sources/SeatswapLauncher"),
+        .executableTarget(name: "seatswap-demo-data", dependencies: ["SeatswapCore"], path: "Sources/SeatswapDemoData"),
         .testTarget(name: "SeatswapCoreTests", dependencies: ["SeatswapCore"]),
     ]
 )

@@ -5,10 +5,13 @@ import SeatswapCore
 @MainActor
 @Observable
 final class AppModel {
-    let locations = Locations.live()
+    let locations: Locations
+    /// Set by `--demo <folder>`: everything lives in that folder and nothing real is started or read.
+    let demoRoot: URL?
+    private var demoStateReported = false
     let store: AccountStore
     let service: SessionService
-    var accounts: [Account] = [Account(id: Account.builtInId, name: "Claude", dataDir: Locations.live().builtInDataDir.path)]
+    var accounts: [Account]
     /// Set when the saved accounts list cannot be read.
     var accountsError: String?
     var runningPids: [String: Int32] = [:]
@@ -21,6 +24,16 @@ final class AppModel {
     var message: String?
 
     init() {
+        let args = CommandLine.arguments
+        if let i = args.firstIndex(of: "--demo") {
+            guard i + 1 < args.count else { fatalError("--demo needs a folder.") }
+            demoRoot = URL(fileURLWithPath: args[i + 1], isDirectory: true)
+            locations = Demo.locations(root: demoRoot!)
+        } else {
+            demoRoot = nil
+            locations = .live()
+        }
+        accounts = [Account(id: Account.builtInId, name: "Claude", dataDir: locations.builtInDataDir.path)]
         let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/seatswap-launcher")
         store = AccountStore(locations: locations, launcherHelper: helper)
         service = SessionService(locations: locations)
@@ -42,6 +55,17 @@ final class AppModel {
     }
 
     func refreshProcesses() async {
+        if let root = demoRoot {
+            do {
+                let ids = try Demo.runningAccountIds(root: root)
+                var pids: [String: Int32] = [:]
+                for id in ids { pids[id] = 1 }
+                if pids != runningPids { runningPids = pids }
+            } catch {
+                if !demoStateReported { demoStateReported = true; message = error.localizedDescription }
+            }
+            return
+        }
         let list = accounts
         let found = await Task.detached { ClaudeProcesses.running(accounts: list) }.value
         var pids: [String: Int32] = [:]
@@ -70,6 +94,7 @@ final class AppModel {
     }
 
     func open(_ a: Account) {
+        if demoRoot != nil { message = "Demo mode: nothing is started."; return }
         Task {
             do { try await Launcher.open(a, pid: runningPids[a.id]) }
             catch { message = error.localizedDescription }
@@ -78,6 +103,7 @@ final class AppModel {
     }
 
     func restart(_ a: Account) async {
+        if demoRoot != nil { message = "Demo mode: nothing is restarted."; return }
         guard let pid = runningPids[a.id] else { return }
         do { try await Launcher.restart(a, pid: pid) }
         catch { message = error.localizedDescription }

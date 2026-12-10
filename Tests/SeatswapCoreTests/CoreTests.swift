@@ -517,6 +517,44 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(tail.contains(newCli) && tail.contains(res[0].newId))
     }
 
+    func testDemoModeStaysInsideItsFolderAndWorks() throws {
+        let root = fx.root.appendingPathComponent("demo", isDirectory: true)
+        let loc = Demo.locations(root: root)
+        let live = Locations.live()
+        for u in [loc.appSupport, loc.projectsRoot, loc.applicationsDir, loc.claudeApp, loc.accountsFolder, loc.accountsFile,
+                  loc.copiesFile, loc.builtInDataDir, loc.formerAccountsFolder] {
+            XCTAssertTrue(u.path.hasPrefix(root.path + "/"), u.path)
+            XCTAssertFalse(u.path.hasPrefix(live.appSupport.path), u.path)
+        }
+        let realProjects = live.projectsRoot.path
+        let realBefore = try? fx.fm.contentsOfDirectory(atPath: realProjects)
+
+        try Demo.generate(into: root)
+        XCTAssertThrowsError(try Demo.generate(into: root))  // not empty
+        XCTAssertEqual(try Demo.runningAccountIds(root: root), ["claude", "work"])
+
+        let store = AccountStore(locations: loc, launcherHelper: fx.helper)
+        let accounts = try store.load()
+        XCTAssertEqual(accounts.map(\.name), ["Claude", "Work", "Client projects"])
+        let s = SessionService(locations: loc)
+        let claude = try s.listRootSessions(account: accounts[0], query: "", page: 1, perPage: 50)
+        XCTAssertEqual(claude.total, 6)
+        let billing = claude.items.first { $0.title == "Refactor billing module" }
+        XCTAssertEqual(billing?.subSessionCount, 4)
+        XCTAssertEqual(try s.listRootSessions(account: accounts[1], query: "", page: 1, perPage: 50).total, 3)
+        XCTAssertEqual(try s.listRootSessions(account: accounts[2], query: "", page: 1, perPage: 50).total, 3)
+        // One row shows "Copied to Work".
+        let earlier = try s.earlierCopies(from: accounts[0], to: accounts[1])
+        XCTAssertEqual(earlier.count, 1)
+        XCTAssertEqual(claude.items.first { earlier[$0.id] != nil }?.title, "Plan Q3 roadmap")
+        // A copy inside the demo works and writes only inside the demo folder.
+        let plan = try s.planCopy(rootId: billing!.id, from: accounts[0], to: accounts[2])
+        XCTAssertEqual(plan.subSessionCount, 4)
+        _ = try s.copy(plan)
+        XCTAssertTrue(fx.fm.fileExists(atPath: loc.copiesFile.path))
+        XCTAssertEqual(try? fx.fm.contentsOfDirectory(atPath: realProjects), realBefore)
+    }
+
     func messageOf(_ e: CopyError) -> String { e.localizedDescription }
 }
 
