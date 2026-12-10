@@ -348,4 +348,50 @@ final class CoreTests: XCTestCase {
         _ = try s.copy(try s.planCopy(rootId: a.local, from: fx.one, to: fx.two))
         XCTAssertEqual(try s.listRootSessions(account: fx.two, query: "", page: 1, perPage: 10).total, 1)
     }
+
+    /// Puts a second copy of a session's transcript (and its folder) under another project folder.
+    func duplicate(_ cli: String, age: TimeInterval, folder: Bool) throws -> URL {
+        let proj2 = fx.locations.projectsRoot.appendingPathComponent("-Volumes-other-proj", isDirectory: true)
+        try fx.fm.createDirectory(at: proj2, withIntermediateDirectories: true)
+        let t = proj2.appendingPathComponent("\(cli).jsonl")
+        try "{\"sessionId\":\"\(cli)\",\"copy\":\"newer\"}\n".write(to: t, atomically: true, encoding: .utf8)
+        try fx.fm.setAttributes([.modificationDate: Date().addingTimeInterval(-age)], ofItemAtPath: t.path)
+        if folder {
+            let d = proj2.appendingPathComponent(cli, isDirectory: true)
+            try fx.fm.createDirectory(at: d, withIntermediateDirectories: true)
+            try "other \(cli)".write(to: d.appendingPathComponent("n.txt"), atomically: true, encoding: .utf8)
+        }
+        return t
+    }
+
+    func testNewestTranscriptWinsWhenSavedTwice() throws {
+        let s = fx.service()
+        let a = try fx.add(fx.one, title: "Twice", activity: 1, transcriptAge: 7200, folder: true)  // older, in -Users-x-proj
+        let newer = try duplicate(a.cli, age: 3600, folder: true)
+        let before = try fx.snapshot()
+        let plan = try s.planCopy(rootId: a.local, from: fx.one, to: fx.two)
+        let moved = try s.copy(plan)
+        let rec = try fx.readRecord(fx.two, moved[0].newId)
+        let newCli = rec["cliSessionId"] as! String
+        let proj2 = newer.deletingLastPathComponent()
+        let t = try String(contentsOf: proj2.appendingPathComponent("\(newCli).jsonl"), encoding: .utf8)
+        XCTAssertTrue(t.contains("newer"))
+        XCTAssertEqual(try String(contentsOf: proj2.appendingPathComponent("\(newCli)/n.txt"), encoding: .utf8), "other \(newCli)")
+        let oldProj = fx.locations.projectsRoot.appendingPathComponent("-Users-x-proj")
+        XCTAssertFalse(fx.fm.fileExists(atPath: oldProj.appendingPathComponent("\(newCli).jsonl").path))
+        let after = try fx.snapshot()
+        for (path, data) in before { XCTAssertEqual(after[path], data, path) }
+    }
+
+    func testEqualTranscriptTimesRefused() throws {
+        let s = fx.service()
+        let a = try fx.add(fx.one, title: "Tie", activity: 1, transcriptAge: 3600)
+        let t = try duplicate(a.cli, age: 3600, folder: false)
+        let orig = fx.locations.projectsRoot.appendingPathComponent("-Users-x-proj/\(a.cli).jsonl")
+        let when = Date(timeIntervalSince1970: 1_700_000_000)
+        for f in [t, orig] { try fx.fm.setAttributes([.modificationDate: when], ofItemAtPath: f.path) }
+        XCTAssertThrowsError(try s.planCopy(rootId: a.local, from: fx.one, to: fx.two)) {
+            XCTAssertEqual($0 as? CopyError, .transcriptAmbiguous(title: "Tie"))
+        }
+    }
 }

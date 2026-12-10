@@ -50,8 +50,16 @@ extension SessionService {
             if fm.fileExists(atPath: f.path) { matches.append(f) }
         }
         if matches.isEmpty { throw CopyError.transcriptMissing(title: title) }
-        if matches.count > 1 { throw CopyError.transcriptAmbiguous(title: title) }
-        return matches[0]
+        if matches.count == 1 { return matches[0] }
+        // The same session saved under two folder paths: the newest file is the live one.
+        let stamped: [(URL, Int)] = matches.map {
+            let m = (try? fm.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date) ?? nil
+            return ($0, Int((m ?? .distantPast).timeIntervalSince1970.rounded(.down)))
+        }
+        let newest = stamped.map(\.1).max()!
+        let top = stamped.filter { $0.1 == newest }
+        if top.count > 1 { throw CopyError.transcriptAmbiguous(title: title) }
+        return top[0].0
     }
 
     func checkNotRunning(_ s: PlannedSession) throws {
